@@ -68,12 +68,15 @@ Boards 2 and 4 should be reflashed with current code before they go in a bot.
 | Battery | 6S, warn 21.0 V | 4S, warn 14.0 V |
 | LED offset | 0.45 | 0.25 (legacy 1lb value, not yet checked) |
 | Traction ratio | 2.50 (measured) | 1.90 (geometry: 45 mm wheels, inner faces 70.5 mm apart), check from a log |
-| ESC current | works (~0 A idle) | no sensor (reads ~77 A idle): ignored (`ESC_NO_CURRENT_SENSOR`) |
+| ESC current | works (~0 A idle) | no sensor (reads ~77 A idle): ignored (`ESC_NO_CURRENT_SENSOR`). **Keep the AM32 current limit at 0**: a 50 A limit against the fake reading made the motors spin ~0.5 s then only twitch until a power cycle (the reseller says the same) |
 
 Directions: tank forward was backwards on the beetle (fixed in code: motor 1 reversed, motor 2
-forward = forward). The 1lb bot has its two ESC signal wires swapped and one ESC reversed so it
-moves like the beetle with the same code; still to confirm wheels up (tank all four ways, switch F
-up = clockwise).
+forward = forward). The 1lb bot is wired so it moves exactly like the beetle with the same code:
+its ESC signal plugs are swapped and both ESC directions set to match (it was a mirror image at
+first: forward right, turning reversed, switch F up anticlockwise). Checked wheels up on both bots
+2026-12-06: tank all four ways, switch F up = clockwise, F down = anticlockwise (the normal
+direction, now also what the code does for any CH6 value but fully high).
+Tank mode is capped at 12.5% (turning 4%); CH11 high lifts both caps to full throttle (for gyro moves).
 
 1lb bot ESC fault (2026-12-06): one ESC clicked its motor and reset at every power-up, arming late
 (up to ~25 s), with noisy voltage/temperature. It talked to the programmer fine. Cause: its 22 uF
@@ -178,8 +181,9 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
 
 ## Open items
 
-- 1lb bot: replace the ESC, pad/glue both; wheels-up direction check; gentle spins, then check the
-  traction ratio (1.90) and sag from the log; trim the heading LED (offset 0.25 is a guess).
+- 1lb bot: gentle spins, then check the traction ratio (1.90) and sag from the log; trim the heading
+  LED (offset 0.25 is a guess). Radio: assign a control to CH11 (tank caps off while high).
+- Board 1 (beetle) needs reflashing with the CH11 / spin direction default build.
 - Radio: discover VSpd, rename Batt, add the 3.50 V/cell alarm.
 - Beetle: a spin-up log to see peak current and voltage sag.
 - Floor run on the lock-drop fix; KP if flutter matters; then latency calibration.
@@ -202,4 +206,5 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
   The 384 KB buffer holds ~28 s while traction control logs.
 - Transmitter (user's TX12 MkII): switch C = telemetry page (CH8, code `SWITCH_F`), F = spin direction
   (CH6, `SWITCH_B`), B = tank/melty (CH7, `SWITCH_C`), CH5 killswitch, CH9 button toggles traction
-  control, CH10 button saves an RPM curve point, S1 slider = CH12 slip target.
+  control, CH10 button saves an RPM curve point, S1 slider = CH12 slip target, CH11 (to assign) =
+  tank caps off while high. Switch F up = clockwise, down = anticlockwise (normal).

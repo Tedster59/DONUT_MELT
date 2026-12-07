@@ -117,12 +117,11 @@ static accelerometer_t accel_2 = {
         return DRIVE_MODE_MELTY;
     }
 
-    // there's a chance this should be "counter_clockwise" - Cai
+    // Transmitter switch F (CH6): up = clockwise, down = anticlockwise (checked on both bots
+    // 2026-12-06). Anticlockwise is the normal direction, so it's also what any other value gives
+    // (centre, unassigned channel).
     uint8_t donut_should_spin_clockwise() {
-        if (receiver_is_channel_near_value(SWITCH_B, RECEIVER_LOWEST_CHANNEL_VALUE, 50)) {
-            return 0;
-        }
-        return 1;
+        return receiver_is_channel_near_value(SWITCH_B, RECEIVER_HIGHEST_CHANNEL_VALUE, 50);
     }
 #endif
 

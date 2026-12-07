@@ -122,6 +122,11 @@
 #define TANK_DRIVE_MAX_THROTTLE 0.125
 #define TANK_DRIVE_TURNING_MAX_THROTTLE 0.04
 
+// CH11 high lifts both tank caps to full throttle (same stick curve), e.g. for throwing the bot
+// around on the wheels' gyro effect. Unassigned on the radio it sits at centre = normal caps; a
+// momentary button makes it hold-to-boost, a 2-position switch a toggle.
+#define TANK_UNLIMITED_CHANNEL CHANNEL_11
+
 // Battery warning (donut_battery.h): voltage from the ESCs' extended DShot telemetry.
 // Warning only (transmitter sensor + log), never limits the bot. The voltage is smoothed over a
 // few seconds so spin-up sag doesn't trip it. Warns at 3.5 V/cell (6S 21.0 V, 4S 14.0 V).
