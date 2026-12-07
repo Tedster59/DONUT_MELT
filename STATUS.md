@@ -1,6 +1,6 @@
-# DONUT_MELT status — 2026-11-20
+# DONUT_MELT status — 2026-12-06
 
-Snapshot of where the 3lb work stands, for picking it up in a later session. Most recent first
+Snapshot of where the 3lb (and now 1lb) work stands, for picking it up in a later session. Most recent first
 within each section. Details live in the commit messages and the comments next to each setting.
 
 ## Branches
@@ -8,7 +8,7 @@ within each section. Details live in the commit messages and the comments next t
 | Branch | Head | State |
 |---|---|---|
 | `traction-control` | `08f36d5` | **7 commits not pushed** |
-| `rssi-heading` | traction-control + 11 commits | **11 commits not pushed** (origin has only up to `88d2a6f`) |
+| `rssi-heading` | traction-control + 12 commits | **12 commits not pushed** (origin has only up to `88d2a6f`) |
 | `sinusoidal-translation` | `9f5c88e` | base the traction-control branch came from |
 | `main` | `fe30795` | upstream |
 
@@ -24,7 +24,9 @@ within each section. Details live in the commit messages and the comments next t
 - `97627d6` Skip the accelerometer status poll
 
 `rssi-heading` commits on top of traction-control (newest first):
-- this STATUS.md update
+- this commit: battery voltage / ESC temperature / current from extended DShot telemetry (log +
+  per-cell radio sensor), `BOT` selection (3lb beetle / 1lb), tank forward fix, board 3 offsets
+- `e3f8433` STATUS.md update
 - `460d545` dump_log plot: tracker state strip (green locked / yellow holding / gray acquiring),
   x axis trimmed to the data, fixed the crash on the boot event
 - `a83edf1` **`RSSI_HEADING_DRIVE` on**: the tracker steers the heading while locked or holding
@@ -41,19 +43,56 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Board 1 is flashed with exactly this state (RSSI heading steering on).
+Board 1 (beetle) and board 3 (1lb bot) are flashed with exactly this state.
 
 ## Boards
 
 | Board | Accel offsets | Flashed with |
 |---|---|---|
-| 1 (in the bot, USB serial `29B1AC51E3DEE97B`, COM4) | measured with `z` | latest `rssi-heading` working tree |
+| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4) | measured with `z` | latest `rssi-heading` (`BOARD_ID 1`, `BOT_3LB`) |
 | 2 | measured; ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `BOARD_ID 2` build from mid-session (no safety fixes yet) |
-| 3 | old values, sensor 2 never measured (build `#warning`) | needs physical repair |
+| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | latest `rssi-heading` (`BOARD_ID 3`, `BOT_1LB`). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
-`BOARD_ID` in `donut_3lb_config.h` selects the offsets: **set it before building for a board.**
+`BOARD_ID` in `donut_3lb_config.h` selects the offsets and `BOT` the bot's own settings: **set both
+before building** (board 3 in the 1lb bot = `BOARD_ID 3` + `BOT BOT_1LB`). The repo is left on 1 / 3LB.
+Model Match is **off** on the radio model and both receivers (one model for both bots); a receiver
+showing 3 blinks still has an old ID stored: power it, toggle Model Match on then off.
 Boards 2 and 4 should be reflashed with current code before they go in a bot.
+
+## Bots
+
+| | Beetle (`BOT_3LB`) | 1lb (`BOT_1LB`) |
+|---|---|---|
+| Motors | facing outwards, Tekko32 (AM32 2.20) | facing inwards, 35 A HAKRC_K_F421 (AM32 2.20), all 14-magnet |
+| Battery | 6S, warn 21.0 V | 4S, warn 14.0 V |
+| LED offset | 0.45 | 0.25 (legacy 1lb value, not yet checked) |
+| Traction ratio | 2.50 (measured) | 1.90 (geometry: 45 mm wheels, inner faces 70.5 mm apart), check from a log |
+| ESC current | works (~0 A idle) | no sensor (reads ~77 A idle): ignored (`ESC_NO_CURRENT_SENSOR`) |
+
+Directions: tank forward was backwards on the beetle (fixed in code: motor 1 reversed, motor 2
+forward = forward). The 1lb bot has its two ESC signal wires swapped and one ESC reversed so it
+moves like the beetle with the same code; still to confirm wheels up (tank all four ways, switch F
+up = clockwise).
+
+1lb bot ESC fault (2026-12-06): one ESC clicked its motor and reset at every power-up, arming late
+(up to ~25 s), with noisy voltage/temperature. It talked to the programmer fine. Cause: its 22 uF
+logic-supply tantalum (`226J`) was knocked off, most likely by spin forces. Being replaced; pad or
+glue down the tantalum on every ESC. Also: with USB in and the battery off, ~5 V backfeeds into the
+battery bus and half-powers the ESCs (telemetry reads ~5.5 V, junk temperature); switch the battery
+on first, then plug USB. A diode on the board's 5 V rail would stop it (next board rev).
+
+## Battery and ESC telemetry
+
+Extended DShot telemetry (command 13, sent while stopped) gives each ESC's voltage (0.25 V steps),
+temperature and current (AM32 2.20: 0.5 A steps, `ESC_EDT_CURRENT_STEP_A`). `donut_battery.c`:
+- radio: volts **per cell** as a CRSF vario sensor ("VSpd", rename to Batt; alarm `a<x Batt 3.50`)
+  so one alarm works on both bots. Not set up on the radio yet.
+- log at 20 Hz: `E` (pack V, hotter ESC temp) and `I` (current per ESC); `dump_log.py` prints peak
+  current and the voltage sag at it, and plots them.
+- low-battery flag at 3.5 V/cell, smoothed 3 s (warning only).
+Bench values with the pack on: beetle 23.25 / 23.00 V, 33 / 24 C, 0 / 1.5 A; 1lb ~15.25 V.
+Not yet seen under load.
 
 ## Safety (incident 2026-11-20)
 
@@ -139,6 +178,10 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
 
 ## Open items
 
+- 1lb bot: replace the ESC, pad/glue both; wheels-up direction check; gentle spins, then check the
+  traction ratio (1.90) and sag from the log; trim the heading LED (offset 0.25 is a guess).
+- Radio: discover VSpd, rename Batt, add the 3.50 V/cell alarm.
+- Beetle: a spin-up log to see peak current and voltage sag.
 - Floor run on the lock-drop fix; KP if flutter matters; then latency calibration.
 - Antenna reflector strip test.
 - Confirm/tune `TRANSLATION_LEAD_US`, then commit it to traction-control.
@@ -146,7 +189,8 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
 - Push `traction-control` and `rssi-heading` when ready.
 - Optional: only allow going live once both ESCs answer telemetry (instead of a fixed 3 s arm hold).
 - Optional: per-sensor noise in `z` to find board 2's noisy accelerometer.
-- Next board rev moves the accelerometers to SPI (pin plan in Claude's memory, own branch).
+- Next board rev moves the accelerometers to SPI (pin plan in Claude's memory, own branch); also
+  block the USB 5 V backfeed into the battery bus.
 
 ## Workflow notes
 

@@ -410,6 +410,11 @@ bool crsf_telem_update(crsf_instance *ins)
       case CRSF_BATTERY_INDEX:
         _write_battery_sensor_payload(ins);
         break;
+      case CRSF_VARIO_INDEX:
+        buf_write_ui8(&ins->telem_buf, 4);                    // Frame length: type + 2 bytes + crc
+        buf_write_ui8(&ins->telem_buf, CRSF_FRAMETYPE_VARIO); // Frame type
+        buf_write_ui16(&ins->telem_buf, (uint16_t)ins->telemetry.vario.vertical_speed);
+        break;
       case CRSF_CUSTOM_PAYLOAD_INDEX:
         buf_write_ui8(&ins->telem_buf, ins->telemetry.custom.length + 2);  // Frame length
         buf_write_ui8(&ins->telem_buf, CRSF_FRAMETYPE_CUSTOM_PAYLOAD); // Frame type
@@ -588,6 +593,12 @@ void crsf_telem_set_battery_data(crsf_instance *ins, uint16_t voltage, uint16_t 
   ins->telemetry.battery_sensor.capacity = capacity;
   ins->telemetry.battery_sensor.percent = percent;
   ins->frameHasData[CRSF_BATTERY_INDEX] = true;
+}
+
+void crsf_telem_set_vario(crsf_instance *ins, int16_t vertical_speed_cm_s)
+{
+  ins->telemetry.vario.vertical_speed = vertical_speed_cm_s;
+  ins->frameHasData[CRSF_VARIO_INDEX] = true;
 }
 
 void crsf_telem_set_custom_payload(crsf_instance *ins, uint8_t *data, uint8_t length)

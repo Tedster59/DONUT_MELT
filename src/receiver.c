@@ -121,6 +121,11 @@ void receiver_send_telemetry(uint16_t diag1, uint16_t diag2, uint32_t diag3, uin
     crsf_telem_set_battery_data(&_user_crsf_instance, diag1, diag2, diag3, diag4);
 }
 
+void receiver_send_battery_voltage(float volts) {
+    float cv = fminf(fmaxf(volts * 100.0f, 0.0f), 32767.0f);
+    crsf_telem_set_vario(&_user_crsf_instance, (int16_t)(cv + 0.5f));
+}
+
 void receiver_init(uart_inst_t* uart_id, int tx_pin, int rx_pin, int link_quality_threshold, int rssi_threshold, bot_state_t* user_bot_state) {
     crsf_init(&_user_crsf_instance);
 

@@ -274,7 +274,7 @@ static void save_to_flash(void) {
 
 // ---------- USB serial commands ----------
 
-#define TC_COLS ",,,,,,,,,,,,," // the 9 traction control + 4 RSSI heading columns, empty
+#define TC_COLS ",,,,,,,,,,,,,,,,," // the 9 traction control + 4 RSSI heading + 2 battery + 2 current columns, empty
 
 static void dump_saved_log(void) {
     if (!saved_log_valid()) {
@@ -290,8 +290,8 @@ static void dump_saved_log(void) {
     printf("# DONUT_LOG v%lu records=%lu dropped=%lu events=%lu events_dropped=%lu\n",
         (unsigned long)h->version, (unsigned long)h->record_count, (unsigned long)h->dropped,
         (unsigned long)n_events, (unsigned long)(h->version >= 2 ? h->events_dropped : 0));
-    // 28 columns; every row prints all of them (TC_COLS = the traction control and heading columns left empty)
-    printf("kind,t_us,rssi,lq,throttle_pct,accel_rpm,rssi_rpm,confidence,rssi_state,drive_rpm,correction,accel_rpm_corrected,fs_reasons,fs_ms,ch5,motor,motor_rpm,tc_state,tc_accel_rpm,tc_ceiling,tc_ref_rpm,tc_slip,tc_wheel_rpm,tc_target,hd_state,hd_rpm,hd_quality,hd_err_deg\n");
+    // 32 columns; every row prints all of them (TC_COLS = the traction control, heading, battery and current columns left empty)
+    printf("kind,t_us,rssi,lq,throttle_pct,accel_rpm,rssi_rpm,confidence,rssi_state,drive_rpm,correction,accel_rpm_corrected,fs_reasons,fs_ms,ch5,motor,motor_rpm,tc_state,tc_accel_rpm,tc_ceiling,tc_ref_rpm,tc_slip,tc_wheel_rpm,tc_target,hd_state,hd_rpm,hd_quality,hd_err_deg,batt_v,esc_temp_c,esc_i1_a,esc_i2_a\n");
     for (uint32_t i = 0; i < h->record_count; i++) {
         const log_record_t* r = &records[i];
         switch (r->kind) {
@@ -307,18 +307,38 @@ static void dump_saved_log(void) {
                     uint32_t deficit = (uint32_t)(r->a & 0x7F) * 32;
                     uint16_t slow = deficit > r->b ? 0 : (uint16_t)(r->b - deficit);
                     bool m2_faster = (r->a & 0x80) != 0;
-                    printf("M,%lu,,,,,,,,,,,,,,1,%u,,,,,,,,,,,\n", (unsigned long)r->t_us, m2_faster ? slow : r->b);
-                    printf("M,%lu,,,,,,,,,,,,,,2,%u,,,,,,,,,,,\n", (unsigned long)r->t_us, m2_faster ? r->b : slow);
+                    printf("M,%lu,,,,,,,,,,,,,,1,%u,,,,,,,,,,,,,,,\n", (unsigned long)r->t_us, m2_faster ? slow : r->b);
+                    printf("M,%lu,,,,,,,,,,,,,,2,%u,,,,,,,,,,,,,,,\n", (unsigned long)r->t_us, m2_faster ? r->b : slow);
                 } else {
-                    printf("M,%lu,,,,,,,,,,,,,,%u,%u,,,,,,,,,,,\n", (unsigned long)r->t_us, r->a, r->b);
+                    printf("M,%lu,,,,,,,,,,,,,,%u,%u,,,,,,,,,,,,,,,\n", (unsigned long)r->t_us, r->a, r->b);
                 }
                 break;
-            case 'T': printf("T,%lu,,,,,,,,,,,,,,,,%u,%u,,,,,,,,,\n", (unsigned long)r->t_us, r->a, r->b); break;
-            case 'U': printf("U,%lu,,,,,,,,,,,,,,,,,,%.2f,%u,,,,,,,\n", (unsigned long)r->t_us, r->a / 100.0f, r->b); break;
-            case 'V': printf("V,%lu,,,,,,,,,,,,,,,,,,,,%.2f,%u,,,,,\n", (unsigned long)r->t_us, r->a / 100.0f - 1.0f, r->b); break;
-            case 'S': printf("S,%lu,,,,,,,,,,,,,,,,,,,,,,%.2f,,,,\n", (unsigned long)r->t_us, r->a / 100.0f); break;
-            case 'H': printf("H,%lu,,,,,,,,,,,,,,,,,,,,,,,%u,%.1f,,\n", (unsigned long)r->t_us, r->a, r->b / 10.0f); break;
-            case 'J': printf("J,%lu,,,,,,,,,,,,,,,,,,,,,,,,,%.2f,%.1f\n", (unsigned long)r->t_us, r->a / 100.0f, ((int)r->b - 32768) / 10.0f); break;
+            case 'T': printf("T,%lu,,,,,,,,,,,,,,,,%u,%u,,,,,,,,,,,,,\n", (unsigned long)r->t_us, r->a, r->b); break;
+            case 'U': printf("U,%lu,,,,,,,,,,,,,,,,,,%.2f,%u,,,,,,,,,,,\n", (unsigned long)r->t_us, r->a / 100.0f, r->b); break;
+            case 'V': printf("V,%lu,,,,,,,,,,,,,,,,,,,,%.2f,%u,,,,,,,,,\n", (unsigned long)r->t_us, r->a / 100.0f - 1.0f, r->b); break;
+            case 'S': printf("S,%lu,,,,,,,,,,,,,,,,,,,,,,%.2f,,,,,,,,\n", (unsigned long)r->t_us, r->a / 100.0f); break;
+            case 'H': printf("H,%lu,,,,,,,,,,,,,,,,,,,,,,,%u,%.1f,,,,,,\n", (unsigned long)r->t_us, r->a, r->b / 10.0f); break;
+            case 'J': printf("J,%lu,,,,,,,,,,,,,,,,,,,,,,,,,%.2f,%.1f,,,,\n", (unsigned long)r->t_us, r->a / 100.0f, ((int)r->b - 32768) / 10.0f); break;
+            case 'E':
+                // battery (donut_battery.c): b = ESC voltage * 100, a = hotter ESC temperature (255 = none)
+                printf("E,%lu,,,,,,,,,,,,,,,,,,,,,,,,,,,%.2f,", (unsigned long)r->t_us, r->b / 100.0f);
+                if (r->a != 255) {
+                    printf("%u", r->a);
+                }
+                printf(",,\n");
+                break;
+            case 'I':
+                // ESC currents (donut_battery.c): a = motor 1 A (255 = none), b = motor 2 A (65535 = none)
+                printf("I,%lu,,,,,,,,,,,,,,,,,,,,,,,,,,,,,", (unsigned long)r->t_us);
+                if (r->a != 255) {
+                    printf("%u", r->a);
+                }
+                printf(",");
+                if (r->b != 65535) {
+                    printf("%u", r->b);
+                }
+                printf("\n");
+                break;
             default: break;
         }
         // every line: with USB serial, printf can wait up to ~0.5 s per line when the PC stops

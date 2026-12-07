@@ -163,6 +163,14 @@ void telemetry_output_esc_diagnostics(void) {
             (unsigned long)(t.checksum_errors - l->checksum_errors),
             (unsigned long)(t.missing - l->missing),
             (unsigned long)(t.other_packets - l->other_packets));
+        if (t.edt_packets > 0) {
+            printf(" | edt %lu/s", (unsigned long)((t.edt_packets - l->edt_packets) / secs + 0.5f));
+            if (t.voltage_age_us != UINT32_MAX) printf(" %.2f V", t.voltage_v);
+            if (t.temperature_age_us != UINT32_MAX) printf(" %lu C", (unsigned long)t.temperature_c);
+            if (t.current_age_us != UINT32_MAX) printf(" %.1f A", t.current_a);
+        } else {
+            printf(" | no edt");
+        }
         *l = t;
     }
     printf("\n");
@@ -227,6 +235,12 @@ uint8_t get_telemetry_state() {
 }
 
 void telemetry_send_telemetry(bot_state_t* bot_state) {
+    // battery voltage per cell on its own sensor, the same on every page (nothing is sent until an
+    // ESC reports one, so the radio's sensor stays absent/stale rather than reading 0 V)
+    if (battery_has_voltage()) {
+        receiver_send_battery_voltage(battery_cell_voltage());
+    }
+
     switch(get_telemetry_state()){
         case TELEMETRY_MOTOR1:
 

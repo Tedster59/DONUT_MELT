@@ -32,7 +32,15 @@ typedef struct {
     uint32_t erpm_packets;
     uint32_t checksum_errors;
     uint32_t missing;        // frames the ESC didn't answer
-    uint32_t other_packets;  // extended telemetry (temperature, voltage, ...) when enabled on the ESC
+    uint32_t other_packets;  // extended telemetry frames we don't use (status, stress, debug)
+    // Extended DShot Telemetry (enabled below): the ESC slips these in between the eRPM answers
+    uint32_t voltage_q;      // 0.25 V steps
+    uint32_t last_voltage_us;
+    uint32_t temperature_c;
+    uint32_t last_temperature_us;
+    uint32_t current_a;
+    uint32_t last_current_us;
+    uint32_t edt_packets;    // voltage + temperature + current frames
 } motor_telemetry_state_t;
 
 static volatile motor_telemetry_state_t _telemetry[2];
@@ -54,6 +62,21 @@ static void read_telemetry(BidirDShotX1* motor, volatile motor_telemetry_state_t
         case BIDIR_CHECKSUM_ERROR:
             t->checksum_errors++;
             break;
+        case BIDIR_VOLTAGE:
+            t->voltage_q = value;
+            t->last_voltage_us = time_us_32() | 1; // never 0 (0 = none yet)
+            t->edt_packets++;
+            break;
+        case BIDIR_TEMPERATURE:
+            t->temperature_c = value;
+            t->last_temperature_us = time_us_32() | 1;
+            t->edt_packets++;
+            break;
+        case BIDIR_CURRENT:
+            t->current_a = value;
+            t->last_current_us = time_us_32() | 1;
+            t->edt_packets++;
+            break;
         default:
             t->other_packets++;
             break;
@@ -66,9 +89,45 @@ static void read_telemetry(BidirDShotX1* motor, volatile motor_telemetry_state_t
 static volatile uint8_t _beacon_motor = 0; // 0 = none
 static volatile uint32_t _beacon_until_us = 0;
 
+// Extended DShot Telemetry (Bluejay, AM32, BLHeli_32): DShot command 13 makes the ESC send voltage,
+// temperature and current frames in between its eRPM answers, until the ESC resets. ESCs only take
+// commands while stopped, and settings commands must arrive several times in a row, so while a
+// motor is stopped and answering but hasn't sent an EDT frame lately, send the command
+// EDT_ENABLE_FRAMES times, at most every EDT_RETRY_US. It is a stop command to the ESC (no rotation),
+// and an ESC without EDT support just ignores it.
+#define DSHOT_CMD_EXTENDED_TELEMETRY_ENABLE 13
+#define EDT_ENABLE_FRAMES 10
+#define EDT_RETRY_US 3000000u
+#define EDT_STALE_US 5000000u   // no EDT frame for this long: the ESC was probably reset, enable again
+static uint8_t _edt_frames_left[2];
+static uint32_t _edt_last_try_us[2];
+
+static bool edt_wanted(uint8_t number, uint32_t now) {
+    volatile motor_telemetry_state_t* t = &_telemetry[number - 1];
+    if (t->last_erpm_us == 0 || now - t->last_erpm_us > 100000) {
+        return false; // the ESC isn't answering (not powered yet): nothing to enable
+    }
+    uint32_t last_edt = t->last_voltage_us > t->last_temperature_us ? t->last_voltage_us : t->last_temperature_us;
+    if (last_edt != 0 && now - last_edt < EDT_STALE_US) {
+        return false; // already on
+    }
+    return _edt_last_try_us[number - 1] == 0 || now - _edt_last_try_us[number - 1] > EDT_RETRY_US;
+}
+
 static void send_motor(BidirDShotX1* motor, uint8_t number, uint16_t throttle, uint32_t now) {
+    uint8_t* edt_left = &_edt_frames_left[number - 1];
+    if (throttle != 0) {
+        *edt_left = 0;
+    } else if (*edt_left == 0 && edt_wanted(number, now)) {
+        *edt_left = EDT_ENABLE_FRAMES;
+        _edt_last_try_us[number - 1] = now;
+    }
+
     if (_beacon_motor == number && throttle == 0 && (int32_t)(_beacon_until_us - now) > 0) {
         BidirDShotX1_sendRaw11Bit(motor, DSHOT_CMD_BEACON1);
+    } else if (throttle == 0 && *edt_left > 0) {
+        (*edt_left)--;
+        BidirDShotX1_sendRaw11Bit(motor, DSHOT_CMD_EXTENDED_TELEMETRY_ENABLE);
     } else {
         BidirDShotX1_sendThrottle(motor, throttle);
     }
@@ -97,7 +156,19 @@ bool motor_get_telemetry(uint8_t motor, motor_telemetry_t* out) {
     out->checksum_errors = t->checksum_errors;
     out->missing = t->missing;
     out->other_packets = t->other_packets;
+    out->edt_packets = t->edt_packets;
+    uint32_t voltage_q = t->voltage_q, last_voltage_us = t->last_voltage_us;
+    uint32_t temperature_c = t->temperature_c, last_temperature_us = t->last_temperature_us;
+    uint32_t current_a = t->current_a, last_current_us = t->last_current_us;
     restore_interrupts(irq);
+
+    uint32_t now = time_us_32();
+    out->voltage_v = voltage_q * 0.25f;
+    out->voltage_age_us = last_voltage_us == 0 ? UINT32_MAX : now - last_voltage_us;
+    out->temperature_c = temperature_c;
+    out->temperature_age_us = last_temperature_us == 0 ? UINT32_MAX : now - last_temperature_us;
+    out->current_a = current_a * ESC_EDT_CURRENT_STEP_A;
+    out->current_age_us = last_current_us == 0 ? UINT32_MAX : now - last_current_us;
 
     out->erpm = erpm;
     out->erpm_age_us = (last_erpm_us == 0) ? UINT32_MAX : time_us_32() - last_erpm_us;

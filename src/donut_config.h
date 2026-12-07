@@ -193,8 +193,17 @@ void donut_note_loop_blocked(void);
 // TC_WHEEL_DIAMETER_MM (1 mm less diameter = 1.9% higher ratio). Geometry alone (60.7 mm contact
 // radius / 26.15 mm wheel radius) gives 2.32; the measured 2.50 means the wheels effectively roll
 // ~5 mm further out than their centre line, or on a smaller radius than the calipers measure.
-#define TC_WHEEL_DIAMETER_MM 52.3
-#define TC_MOTOR_RPM_PER_BOT_RPM (2.50 * 52.3 / TC_WHEEL_DIAMETER_MM)
+#if defined(BOT) && BOT == BOT_1LB
+    // 1lb bot: geometry only, not yet checked against a log. 45 mm wheels, 15 mm wide, inner faces
+    // 70.5 mm apart = 85.5 mm between tread centres = 42.75 mm contact radius / 22.5 mm wheel radius
+    // = 1.90. On the beetle the measured ratio came out ~8% above its geometry, so expect ~2.0;
+    // starting from the lower geometric value errs on the side of seeing slip, not hiding it.
+    #define TC_WHEEL_DIAMETER_MM 45.0
+    #define TC_MOTOR_RPM_PER_BOT_RPM (1.90 * 45.0 / TC_WHEEL_DIAMETER_MM)
+#else
+    #define TC_WHEEL_DIAMETER_MM 52.3
+    #define TC_MOTOR_RPM_PER_BOT_RPM (2.50 * 52.3 / TC_WHEEL_DIAMETER_MM)
+#endif
 
 #define TC_TARGET_SLIP 0.30         // wheels allowed this much faster than the bot (0.30 = 30%). 0.15 was in
                                     // control but took 6.1 s to 2000 rpm; off (60-100% slip) hit 2000 in ~2.9 s

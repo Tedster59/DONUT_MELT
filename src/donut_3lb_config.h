@@ -41,6 +41,17 @@
 
 #define BOARD_ID 1 // which V3.1.1 board is installed
 
+// Which bot the board is in. Values that belong to the board (accelerometer offsets) follow
+// BOARD_ID; values that belong to the bot (heading LED offset, battery) follow BOT. Both bots
+// otherwise run the same settings.
+//   BOT_3LB: the beetle, motors facing outwards, 6S
+//   BOT_1LB: motors facing inwards, 4S, 35 A AM32 ESCs. Its harness has the two ESC signal wires
+//            swapped and one ESC reversed so that the same commands move it the same way as the
+//            beetle (tank and melty), so no motor settings differ here.
+#define BOT_3LB 1
+#define BOT_1LB 2
+#define BOT BOT_3LB
+
 #if BOARD_ID == 1
     // measured with 'z' on 2026-11-20 (was 1x -3.61, 1y -4.33, 2x -3.59, 2y -4.31: 2.1 g = ~310 rpm
     // left at rest). The board hung on its USB cable, so both sensors include ~1 g of gravity in
@@ -57,11 +68,13 @@
     #define ACCEL_2_X_OFFSET -1.88
     #define ACCEL_2_Y_OFFSET -1.85
 #elif BOARD_ID == 3
-    #warning "board 3 accelerometer 2 offsets were never measured (accel_test.c bug): run 'z'"
-    #define ACCEL_1_X_OFFSET -1.78
-    #define ACCEL_1_Y_OFFSET -0.88
-    #define ACCEL_2_X_OFFSET -1.80
-    #define ACCEL_2_Y_OFFSET -0.87
+    // measured with 'z' on 2026-12-04 after the repair, mean of 3 runs that agreed within 0.05 g
+    // (was 1x -1.78, 1y -0.88, 2x -1.80, 2y -0.87: ~0.3 g = ~110 rpm left at rest). Noise ~1.9 g
+    // per axis at rest, like board 2.
+    #define ACCEL_1_X_OFFSET -1.73
+    #define ACCEL_1_Y_OFFSET -1.06
+    #define ACCEL_2_X_OFFSET -2.02
+    #define ACCEL_2_Y_OFFSET -0.96
 #elif BOARD_ID == 4
     // measured with 'z' on 2026-11-20, lying flat as in the bot (was 1x -2.73, 1y -2.61,
     // 2x -2.73, 2y -2.61: 0.65 g = ~170 rpm left at rest)
@@ -84,7 +97,11 @@
 #define MIN_TRANSLATION_RPM 400
 
 // 0.25 for 1lb donut with 90 degree LED offset, 0.45 or so for 3lb donut with 45 deg LED.
-#define LED_OFFSET_PERCENT 0.45
+#if BOT == BOT_1LB
+    #define LED_OFFSET_PERCENT 0.25 // the legacy 1lb code's value; not yet checked with board 3 in it
+#else
+    #define LED_OFFSET_PERCENT 0.45
+#endif
 #define MIN_LED_PERCENT_DURATION 0.25
 #define MAX_LED_PERCENT_DURATION 0.5
 
@@ -104,6 +121,22 @@
 
 #define TANK_DRIVE_MAX_THROTTLE 0.125
 #define TANK_DRIVE_TURNING_MAX_THROTTLE 0.04
+
+// Battery warning (donut_battery.h): voltage from the ESCs' extended DShot telemetry.
+// Warning only (transmitter sensor + log), never limits the bot. The voltage is smoothed over a
+// few seconds so spin-up sag doesn't trip it. Warns at 3.5 V/cell (6S 21.0 V, 4S 14.0 V).
+// The transmitter gets volts per cell, so one radio alarm (< 3.50) works for both bots.
+#if BOT == BOT_1LB
+    #define BATTERY_CELLS 4
+    // its 35 A ESCs report ~77 A standing still (no current sensor; AM32 reads a floating input),
+    // so current is ignored: no 'I' log records, no peak current
+    #define ESC_NO_CURRENT_SENSOR
+#else
+    #define BATTERY_CELLS 6
+#endif
+#define BATTERY_WARN_V (3.5 * BATTERY_CELLS)
+#define BATTERY_WARN_HYST_V 0.3
+#define BATTERY_FILTER_TAU_US 3000000
 
 
 //----------END DONUT DRIVE SETTINGS---------

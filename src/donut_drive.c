@@ -65,7 +65,9 @@ void handle_tank(bot_state_t* bot_state, double left_y_percent, double right_y_p
 
 void handle_one_stick_tank(bot_state_t* bot_state, double right_y_percent, double right_x_percent) {
     if (right_y_percent != 0) {
-        handle_tank(bot_state, right_y_percent, -right_y_percent, right_x_percent);
+        // motor 1 reversed, motor 2 forward = drive forward (was the other way round, which drove
+        // the 3lb bot backwards on a forward stick; turning and melty were already right)
+        handle_tank(bot_state, -right_y_percent, right_y_percent, right_x_percent);
         return;
     } 
 

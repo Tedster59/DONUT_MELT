@@ -54,6 +54,8 @@ double receiver_get_percent_for_channel(Channel channel);
 uint8_t receiver_is_channel_near_value(Channel channel, uint16_t value, uint16_t tolerance);
 
 void receiver_send_telemetry(uint16_t diag1, uint16_t diag2, uint32_t diag3, uint8_t diag4);
+// battery voltage as its own sensor (CRSF vario frame: the radio shows "VSpd", 22.40 = 22.40 V)
+void receiver_send_battery_voltage(float volts);
 
 void receiver_init(uart_inst_t* uart_id, int tx_pin, int rx_pin, int link_quality_threshold, int rssi_threshold, bot_state_t* user_bot_state);
 

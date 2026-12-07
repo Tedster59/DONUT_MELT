@@ -76,6 +76,7 @@ typedef struct {
 #include "donut_logger.h"
 #include "donut_rpm_curve.h"
 #include "donut_traction.h"
+#include "donut_battery.h"
 #include "donut_drive.h"
 #include "donut_telemetry.h"
 

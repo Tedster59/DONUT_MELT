@@ -84,7 +84,7 @@ CUT_REASONS = {1: "failsafe", 2: "killswitch"}
 EVENT_KINDS = ("F", "f", "W", "L", "l", "K", "k", "G", "B")
 BOOT_REASONS = {1: "power-on", 2: "BROWNOUT", 4: "SUPPLY GLITCH", 8: "RUN pin", 16: "WATCHDOG TIMEOUT",
                 32: "reboot after flashing (bootrom/picotool)"}
-RECORD_KINDS = "RAPDCMTUVSHJ"
+RECORD_KINDS = "RAPDCMTUVSHJEI"
 HD_STATES = {0: "idle", 1: "acquiring", 2: "locked", 3: "holding"}
 TC_STATES = {0: "off", 1: "uncalibrated", 2: "no ESC telemetry", 3: "watching", 4: "limiting"}
 
@@ -141,6 +141,57 @@ def read_heading(path):
                 hd["quality"].append(float(row["hd_quality"]))
                 hd["err"].append(float(row["hd_err_deg"]))
     return hd
+
+
+def read_battery(path):
+    """Battery records (E): ESC-reported battery voltage and the hotter ESC's temperature.
+    Current records (I): each ESC's current in A (blank = that ESC sent none)."""
+    bt = {"t": [], "v": [], "temp_t": [], "temp": [], "i_t": [], "i1": [], "i2": [], "i_total": []}
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            if row["kind"] == "E":
+                t = int(row["t_us"]) / 1e6
+                bt["t"].append(t)
+                bt["v"].append(float(row["batt_v"]))
+                if row.get("esc_temp_c"):
+                    bt["temp_t"].append(t)
+                    bt["temp"].append(int(row["esc_temp_c"]))
+            elif row["kind"] == "I":
+                i1 = int(row["esc_i1_a"]) if row.get("esc_i1_a") else None
+                i2 = int(row["esc_i2_a"]) if row.get("esc_i2_a") else None
+                bt["i_t"].append(int(row["t_us"]) / 1e6)
+                bt["i1"].append(i1)
+                bt["i2"].append(i2)
+                bt["i_total"].append((i1 or 0) + (i2 or 0))
+    return bt
+
+
+def summarize_battery(bt):
+    if not bt["t"]:
+        return
+    v = bt["v"]
+    first = sum(v[:5]) / len(v[:5])
+    last = sum(v[-5:]) / len(v[-5:])
+    print(f"Battery (ESC telemetry): {first:.2f} V at the start, {last:.2f} V at the end, "
+          f"lowest {min(v):.2f} V ({min(v) / 6:.2f} V/cell on 6S)"
+          + (f"; ESC temperature max {max(bt['temp'])} C" if bt["temp"] else ""))
+    if bt["i_t"] and max(bt["i_total"]) > 0:
+        k = max(range(len(bt["i_total"])), key=lambda j: bt["i_total"][j])
+        t_peak = bt["i_t"][k]
+        # voltage at the peak vs. the highest voltage in the 2 s before it (resting, before the spin-up)
+        at_peak = [vv for tt, vv in zip(bt["t"], v) if abs(tt - t_peak) <= 0.1]
+        before = [vv for tt, vv in zip(bt["t"], v) if t_peak - 2.0 <= tt <= t_peak]
+        sag = ""
+        if at_peak and before:
+            v_peak = min(at_peak)
+            sag = f"; {v_peak:.2f} V there vs {max(before):.2f} V just before (sag {max(before) - v_peak:.2f} V)"
+        i1, i2 = bt["i1"][k], bt["i2"][k]
+        print(f"  current: peak {bt['i_total'][k]} A total (m1 {'-' if i1 is None else i1} A, "
+              f"m2 {'-' if i2 is None else i2} A) at {t_peak:.1f} s{sag}")
+        print(f"  current: max m1 {max((x for x in bt['i1'] if x is not None), default=0)} A, "
+              f"max m2 {max((x for x in bt['i2'] if x is not None), default=0)} A")
+    elif bt["i_t"]:
+        print("  current: the ESCs reported 0 A the whole run (no current sensor?)")
 
 
 def summarize_heading(hd):
@@ -251,7 +302,12 @@ def plot(path):
     has_tc = bool(tc["m_t"])
     hd = read_heading(path)
     summarize_heading(hd)
-    fig, axes = plt.subplots(5 if has_tc else 3, 1, sharex=True, figsize=(12, 12 if has_tc else 8))
+    bt = read_battery(path)
+    summarize_battery(bt)
+    has_bt = bool(bt["t"])
+    n_axes = (5 if has_tc else 3) + (1 if has_bt else 0)
+    fig, axes = plt.subplots(n_axes, 1, sharex=True, figsize=(12, 12 if has_tc else 8) if not has_bt
+                             else (12, 14 if has_tc else 10))
     axes[0].plot(rssi_t, rssi, lw=0.5)
     axes[0].set_ylabel("RSSI (dBm)")
     axes[1].plot(a_t, accel_rpm, label="accel raw", alpha=0.5)
@@ -272,7 +328,27 @@ def plot(path):
         # 0 = unlocked (on accel), 1 = locked in shadow mode, 2 = locked and driving
         axes[2].step(d_t, [s * 50 for s in state], where="post", label="rssi state x50")
     axes[-1].set_xlabel("time (s)")
-    axes[2].legend()
+    axes[2].legend(loc="upper left")
+    if bt["temp"]:
+        ax_b = axes[2].twinx()
+        ax_b.plot(bt["temp_t"], bt["temp"], color="tab:brown", lw=1, ls="--", label="ESC temp C (hotter)")
+        ax_b.set_ylabel("ESC temp (C)")
+        ax_b.legend(loc="upper right", fontsize=8)
+    if has_bt:
+        # battery panel (last): voltage on the left axis, ESC currents on the right
+        ax = axes[-1]
+        ax.plot(bt["t"], bt["v"], color="tab:purple", lw=1, label="battery V (ESC)")
+        ax.set_ylabel("battery (V)")
+        ax.legend(loc="upper left", fontsize=8)
+        if bt["i_t"]:
+            ax_i = ax.twinx()
+            ax_i.plot(bt["i_t"], bt["i_total"], color="black", lw=1, label="total A")
+            ax_i.plot(bt["i_t"], [x if x is not None else float("nan") for x in bt["i1"]], lw=0.8,
+                      alpha=0.7, label="m1 A")
+            ax_i.plot(bt["i_t"], [x if x is not None else float("nan") for x in bt["i2"]], lw=0.8,
+                      alpha=0.7, label="m2 A")
+            ax_i.set_ylabel("current (A)")
+            ax_i.legend(loc="upper right", fontsize=8)
 
     if has_tc:
         # wheel speed vs bot speed: wheel_rpm is in bot-equivalent rpm once calibrated; before

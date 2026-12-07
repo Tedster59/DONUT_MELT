@@ -37,6 +37,13 @@ typedef struct
 	uint8_t length;
 } crsf_payload_custom_t;
 
+typedef struct
+{
+	// vertical speed in cm/s (Big Endian). DONUT_MELT sends the battery voltage in it (V * 100):
+	// ELRS 3.3 only relays a few frame types, and the battery frame is taken by the telemetry pages
+	int16_t vertical_speed;
+} crsf_payload_vario_t;
+
 // BEGIN gen_frames.dart
 // The values are CRSF channel values (0-1984). CRSF 172 represents 988us, CRSF 992 represents 1500us, and CRSF 1811 represents 2012us.
 typedef struct __attribute__((packed))
@@ -101,11 +108,13 @@ typedef struct
 	crsf_payload_battery_sensor_t battery_sensor;
 	crsf_payload_link_statistics_t link_statistics;
 	crsf_payload_custom_t custom;
+	crsf_payload_vario_t vario;
 } telemetry_t;
 
 typedef enum
 {
 	CRSF_FRAMETYPE_RC_CHANNELS_PACKED = 0x16,
+	CRSF_FRAMETYPE_VARIO = 0x07,
 	CRSF_FRAMETYPE_BATTERY_SENSOR = 0x08,
 	CRSF_FRAMETYPE_LINK_STATISTICS = 0x14,
 	CRSF_FRAMETYPE_CUSTOM_PAYLOAD = 0x7F,
@@ -132,6 +141,7 @@ enum
 {
   CRSF_BATTERY_INDEX = 0,
   CRSF_CUSTOM_PAYLOAD_INDEX = 1,
+  CRSF_VARIO_INDEX = 2,
   // Add new frame types above
   TELEMETRY_FRAME_TYPES
 };
@@ -192,6 +202,7 @@ extern "C"
 	void crsf_init(crsf_instance* ins);
 	void crsf_telem_set_battery_data(crsf_instance *ins, uint16_t voltage, uint16_t current, uint32_t capacity, uint8_t percent);
 	void crsf_telem_set_custom_payload(crsf_instance *ins, uint8_t *data, uint8_t length);
+	void crsf_telem_set_vario(crsf_instance *ins, int16_t vertical_speed_cm_s);
 	void crsf_set_link_quality_threshold(crsf_instance *ins, uint8_t threshold);
 	void crsf_set_rssi_threshold(crsf_instance *ins, uint8_t threshold);
 	void crsf_set_on_rc_channels(crsf_instance *ins, void (*callback)(const uint16_t channels[16]));
