@@ -50,7 +50,7 @@ Board 1 (beetle) and board 3 (1lb bot) are flashed with exactly this state.
 | Board | Accel offsets | Flashed with |
 |---|---|---|
 | 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4) | measured with `z` | latest `rssi-heading` (`BOARD_ID 1`, `BOT_3LB`) |
-| 2 | measured; ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `BOARD_ID 2` build from mid-session (no safety fixes yet) |
+| 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | latest `rssi-heading` (`BOARD_ID 2`, `BOT_3LB`); receiver linked |
 | 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | latest `rssi-heading` (`BOARD_ID 3`, `BOT_1LB`). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
@@ -58,7 +58,7 @@ Board 1 (beetle) and board 3 (1lb bot) are flashed with exactly this state.
 before building** (board 3 in the 1lb bot = `BOARD_ID 3` + `BOT BOT_1LB`). The repo is left on 1 / 3LB.
 Model Match is **off** on the radio model and both receivers (one model for both bots); a receiver
 showing 3 blinks still has an old ID stored: power it, toggle Model Match on then off.
-Boards 2 and 4 should be reflashed with current code before they go in a bot.
+Board 4 should be reflashed with current code before it goes in a bot.
 
 ## Bots
 
@@ -183,7 +183,7 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
 
 - 1lb bot: gentle spins, then check the traction ratio (1.90) and sag from the log; trim the heading
   LED (offset 0.25 is a guess). Radio: assign a control to CH11 (tank caps off while high).
-- Board 1 (beetle) needs reflashing with the CH11 / spin direction default build.
+- Board 2: wheels-up checks with a battery (tank all four ways, switch F) before it runs.
 - Radio: discover VSpd, rename Batt, add the 3.50 V/cell alarm.
 - Beetle: a spin-up log to see peak current and voltage sag.
 - Floor run on the lock-drop fix; KP if flutter matters; then latency calibration.

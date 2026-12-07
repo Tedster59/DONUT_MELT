@@ -61,12 +61,13 @@
     #define ACCEL_2_X_OFFSET -3.64
     #define ACCEL_2_Y_OFFSET -3.08
 #elif BOARD_ID == 2
-    // measured with 'z' on 2026-11-20 (was 1x -2.11, 1y -1.12, 2x -2.08, 2y -1.21: 0.31 g = ~120 rpm
-    // left at rest). Noisier than boards 1 and 4: ~1.9 g per axis at rest vs ~1.3 g.
-    #define ACCEL_1_X_OFFSET -2.11
-    #define ACCEL_1_Y_OFFSET -1.52
-    #define ACCEL_2_X_OFFSET -1.88
-    #define ACCEL_2_Y_OFFSET -1.85
+    // re-measured with 'z' on 2026-12-06 in the beetle harness, mean of 3 runs that agreed within
+    // 0.06 g (2026-11-20 values 1x -2.11, 1y -1.52, 2x -1.88, 2y -1.85 left ~0.06 g = ~50 rpm at
+    // rest). Noisier than boards 1 and 4: ~1.9 g per axis at rest vs ~1.3 g.
+    #define ACCEL_1_X_OFFSET -2.07
+    #define ACCEL_1_Y_OFFSET -1.44
+    #define ACCEL_2_X_OFFSET -1.78
+    #define ACCEL_2_Y_OFFSET -1.74
 #elif BOARD_ID == 3
     // measured with 'z' on 2026-12-04 after the repair, mean of 3 runs that agreed within 0.05 g
     // (was 1x -1.78, 1y -0.88, 2x -1.80, 2y -0.87: ~0.3 g = ~110 rpm left at rest). Noise ~1.9 g
