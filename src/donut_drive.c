@@ -1,4 +1,5 @@
 #include "donut_drive.h"
+#include "donut_profile.h"
 
 #ifndef TRANSLATION_LEAD_US
     #define TRANSLATION_LEAD_US 0
@@ -316,7 +317,9 @@ void drive_update_bot_state(bot_state_t* bot_state, pc_state_t* throttle_pc_stat
         if (traction_controls_throttle()) {
             throttle_pc_state->curr_value = throttle_pc_state->curr_target;
         }
+        PROF_START(PROF_TRACTION);
         throttle_pc_state->curr_value = traction_limit_throttle(throttle_pc_state->curr_value);
+        PROF_STOP(PROF_TRACTION);
 
         handle_spin(
             bot_state, 

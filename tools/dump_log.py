@@ -10,6 +10,7 @@ The bot must be powered with the killswitch on (not live) so it answers serial c
 Requires pyserial: python -m pip install pyserial
 """
 import argparse
+import bisect
 import csv
 import datetime
 import sys
@@ -192,6 +193,47 @@ def summarize_battery(bt):
               f"max m2 {max((x for x in bt['i2'] if x is not None), default=0)} A")
     elif bt["i_t"]:
         print("  current: the ESCs reported 0 A the whole run (no current sensor?)")
+
+
+PROF_NAMES = ["loop", "receiver", "drive", "accel", "traction", "rssi rpm", "heading", "battery",
+              "logger", "telemetry", "rpm curve", "dshot irq"]  # PROF_* order in donut_profile.h
+
+
+def summarize_profile(path):
+    """Loop profile records (Q, LOOP_PROFILE): each part's worst pass per 100 ms window, split by
+    accel rpm. In melty the LED and translation edges land up to one loop pass late."""
+    rows, rpm_t, rpm = [], [], []
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            if row["kind"] == "Q":
+                rows.append((int(row["t_us"]), int(row["prof_section"]), int(row["prof_max_us"])))
+            elif row["kind"] == "A" and row["accel_rpm"]:
+                rpm_t.append(int(row["t_us"]))
+                rpm.append(int(row["accel_rpm"]))
+    if not rows:
+        return
+
+    def rpm_at(t):
+        i = bisect.bisect_right(rpm_t, t) - 1
+        return rpm[i] if i >= 0 else 0
+
+    bands = [("all", 0, 1e9), ("<300 rpm", 0, 300), (">=1500 rpm", 1500, 1e9)]
+    print("Loop profile: worst pass per 100 ms window, median / 90% / max in us")
+    print(f"  {'':>10}" + "".join(f"{b[0]:>22}" for b in bands))
+    for sec in sorted({s for _, s, _ in rows}):
+        line = f"  {PROF_NAMES[sec] if sec < len(PROF_NAMES) else sec:>10}"
+        for _, lo, hi in bands:
+            v = sorted(m for t, s, m in rows if s == sec and lo <= rpm_at(t) < hi)
+            if v:
+                line += f"{v[len(v) // 2]:>8}{v[int(len(v) * 0.9)]:>7}{v[-1]:>7}"
+            else:
+                line += f"{'-':>22}"
+        print(line)
+    loop = [(rpm_at(t), m) for t, s, m in rows if s == 0]
+    fast = [m for r, m in loop if r >= 1500]
+    if fast:
+        deg = sorted(fast)[len(fast) // 2] / 1e6 * 2000 / 60 * 360
+        print(f"  (at 2000 rpm the median worst pass of {sorted(fast)[len(fast) // 2]} us = {deg:.0f} deg of LED/translation lateness)")
 
 
 def summarize_heading(hd):
@@ -451,6 +493,7 @@ def main():
     if args.plot_only:
         print_events(args.plot_only)
         suggest_calibration(read_traction(args.plot_only))
+        summarize_profile(args.plot_only)
         plot(args.plot_only)
         return
     port = args.port or find_pico_port()
@@ -460,6 +503,7 @@ def main():
     download(port, out)
     print_events(out)
     suggest_calibration(read_traction(out))
+    summarize_profile(out)
     if args.plot:
         plot(out)
 

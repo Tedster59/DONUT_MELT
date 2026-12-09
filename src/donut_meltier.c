@@ -1,4 +1,5 @@
 #include "donut_config.h"
+#include "donut_profile.h"
 
 static bot_state_t bot_state = {
     #ifdef LIE_ABOUT_INPUT
@@ -270,6 +271,7 @@ void when_failsafe_off() {
 
 void always() {
     #ifndef LIE_ABOUT_INPUT
+        PROF_START(PROF_TELEMETRY);
         #ifdef OUTPUT_DIAGNOSTICS
             telemetry_output_diagnostics(&bot_state);
         #endif
@@ -277,13 +279,22 @@ void always() {
         #ifdef SHOULD_SEND_TELEMETRY_TO_TRANSMITTER
             telemetry_send_telemetry(&bot_state);
         #endif
+        PROF_STOP(PROF_TELEMETRY);
 
+        PROF_START(PROF_RECEIVER);
         receiver_update();
+        PROF_STOP(PROF_RECEIVER);
         killswitch_update();
         input_lockout_update();
+        PROF_START(PROF_RSSI_RPM);
         rssi_rpm_update();
+        PROF_STOP(PROF_RSSI_RPM);
+        PROF_START(PROF_HEADING);
         rssi_heading_update();
+        PROF_STOP(PROF_HEADING);
+        PROF_START(PROF_BATTERY);
         battery_update();
+        PROF_STOP(PROF_BATTERY);
 
         #if defined(RSSI_LINK_DIAGNOSTICS) || defined(RSSI_RAW_DUMP)
             telemetry_output_link_diagnostics(&bot_state);
@@ -298,12 +309,20 @@ void always() {
         #endif
 
         #ifdef USE_FLASH_LOGGER
+            PROF_START(PROF_LOGGER);
             logger_update(&bot_state, donut_is_live(), donut_is_killswitch_active());
+            PROF_STOP(PROF_LOGGER);
         #endif
 
         #ifdef DONUT_3LB_CONFIG
+            PROF_START(PROF_RPM_CURVE);
             rpm_curve_update(&bot_state, donut_is_live(), donut_is_killswitch_active());
             traction_update_switch(&bot_state);
+            PROF_STOP(PROF_RPM_CURVE);
+        #endif
+
+        #ifdef LOOP_PROFILE
+            profile_output_diagnostics();
         #endif
     #endif
 
@@ -326,13 +345,17 @@ int main() {
     init_bot_systems();
 
     while(1){
+        PROF_START(PROF_LOOP);
+        PROF_START(PROF_DRIVE);
         if (!donut_is_live()){
             when_failsafe_on();
         } else {
             when_failsafe_off();
         }
+        PROF_STOP(PROF_DRIVE);
 
         always();
+        PROF_STOP(PROF_LOOP);
     }
 
     return 0;

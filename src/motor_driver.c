@@ -1,4 +1,5 @@
 #include "motor_driver.h"
+#include "donut_profile.h"
 #include "hardware/sync.h"
 
 static BidirDShotX1* MOTOR1;
@@ -134,6 +135,7 @@ static void send_motor(BidirDShotX1* motor, uint8_t number, uint16_t throttle, u
 }
 
 bool set_throttle_callback(struct repeating_timer *t) {
+    PROF_START(PROF_DSHOT_IRQ);
     read_telemetry(MOTOR1, &_telemetry[0]);
     read_telemetry(MOTOR2, &_telemetry[1]);
 
@@ -141,6 +143,7 @@ bool set_throttle_callback(struct repeating_timer *t) {
     send_motor(MOTOR1, 1, MOTOR1_throttle, now);
     send_motor(MOTOR2, 2, MOTOR2_throttle, now);
     // led_toggle();
+    PROF_STOP(PROF_DSHOT_IRQ);
     return true;
 }
 

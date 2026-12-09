@@ -1,4 +1,5 @@
 #include "donut_accel.h"
+#include "donut_profile.h"
 
 static bot_state_t* _user_bot_state;
 static accelerometer_t* accel_1;
@@ -172,8 +173,10 @@ void accel_measure_offsets(void) {
 // its own rate without changing the heading timing.
 double accel_read_raw_rpm_2accel(void) {
     #ifdef DONUT_3LB_CONFIG
+        PROF_START(PROF_ACCEL);
         double* Accel1RawData = accelerometer_get_all_axis(accel_1);
         double* Accel2RawData = accelerometer_get_all_axis(accel_2);
+        PROF_STOP(PROF_ACCEL);
 
         Vector2D Accel1Data, Accel2Data, Accel1Position, Accel2Position;
 

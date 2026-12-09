@@ -8,7 +8,8 @@ within each section. Details live in the commit messages and the comments next t
 | Branch | Head | State |
 |---|---|---|
 | `traction-control` | `08f36d5` | **7 commits not pushed** |
-| `rssi-heading` | traction-control + 12 commits | **12 commits not pushed** (origin has only up to `88d2a6f`) |
+| `dual-core` | rssi-heading + loop profiling | new 2026-12-09: moving the melty LED/motor timing onto core 1 (see Dual core) |
+| `rssi-heading` | traction-control + 19 commits | origin up to `5b11ab0`; `ab4a261`, `44fb7dd` not pushed |
 | `sinusoidal-translation` | `9f5c88e` | base the traction-control branch came from |
 | `main` | `fe30795` | upstream |
 
@@ -24,7 +25,10 @@ within each section. Details live in the commit messages and the comments next t
 - `97627d6` Skip the accelerometer status poll
 
 `rssi-heading` commits on top of traction-control (newest first):
-- this commit: battery voltage / ESC temperature / current from extended DShot telemetry (log +
+- `44fb7dd` CRSF frames timestamped in the UART interrupt; `tools/rssi_jitter.py`
+- `ab4a261` CH9 button held = tank caps off; traction control toggle compiled out
+- `5b11ab0` board 2 offsets; `b165239` CH11 tank caps (now CH9), anticlockwise default spin
+- `24ef274` battery voltage / ESC temperature / current from extended DShot telemetry (log +
   per-cell radio sensor), `BOT` selection (3lb beetle / 1lb), tank forward fix, board 3 offsets
 - `e3f8433` STATUS.md update
 - `460d545` dump_log plot: tracker state strip (green locked / yellow holding / gray acquiring),
@@ -43,7 +47,23 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Board 1 (beetle) and board 3 (1lb bot) are flashed with exactly this state.
+Boards 1–3 are flashed with `5b11ab0` (not yet the CH9 boost or the interrupt timestamps).
+
+## Dual core (dual-core branch)
+
+In melty the main loop switches the heading LED and picks the translation motor on every pass, and
+the DShot timer resends the last throttle, so every edge lands up to one loop pass late. Loop pass
+time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs typical / 600 µs worst
+1%; Nov 20 ~120 / 925 µs; with the heading tracker ~310 / 1233 µs. 1 ms = 12° at 2000 rpm.
+- Step 1 (done, not yet run on the bot): `LOOP_PROFILE` times each part of the loop and logs each
+  part's worst pass per 100 ms ('Q' records, ~120/s: the log holds ~2 s less);
+  `dump_log.py` prints a table per rpm band. `LOOP_PROFILE_DIAGNOSTICS` adds a USB "LOOP" line per second.
+  Suspect: the I2C accelerometer reads (~0.6 ms per pair, every 2 ms under traction control).
+- Step 2 (plan): core 1 runs only the LED and both motor throttles (and the DShot timer) in a tight
+  loop from a small "spin plan" core 0 publishes (rotation period, angle reference time, LED offset
+  and width, base throttle, translation amount/direction, motors enabled). Core 0 keeps everything
+  else. Needs: core 1 cuts the motors itself if the plan goes stale; a core 1 heartbeat for the
+  watchdog; core 1 code in RAM and the flash-write motor stop coordinated with core 1.
 
 ## Boards
 

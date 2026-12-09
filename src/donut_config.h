@@ -251,6 +251,7 @@ void donut_note_loop_blocked(void);
                                            // fits any flash chip >= 2MB
 #define LOGGER_SAVE_DELAY_MS 2000          // killswitch must be on this long before saving
 #define LOGGER_STATUS_INTERVAL_US 10000    // throttle + accel RPM record rate (100 Hz)
+#define LOGGER_PROFILE_INTERVAL_US 100000   // 'Q' loop profile records (LOOP_PROFILE): each part's worst pass per 100 ms
 #define LOGGER_RSSI_RPM_INTERVAL_US 50000  // RSSI RPM estimate record rate (20 Hz)
 
 //----------END FLASH LOGGER SETTINGS----------
@@ -317,6 +318,12 @@ void donut_note_loop_blocked(void);
 // ~330 rpm the accelerometers read at standstill is a leftover sensor offset or noise. Bench only:
 // it reads the accelerometers at 500 Hz while killed, which the bot otherwise doesn't do.
 #define ACCEL_REST_DIAGNOSTICS
+
+// Main loop profiling (donut_profile.h): times each part of the loop and logs each part's worst pass
+// every LOGGER_PROFILE_INTERVAL_US as 'Q' records. LOOP_PROFILE_DIAGNOSTICS also prints one "LOOP"
+// line per second over USB (worst/mean us per part).
+#define LOOP_PROFILE
+// #define LOOP_PROFILE_DIAGNOSTICS
 // #define FULL_CONTROLLER_DIAGNOSTICS
 // #define OTHER_DIAGNOSTICS
 

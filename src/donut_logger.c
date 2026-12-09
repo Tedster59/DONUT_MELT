@@ -4,6 +4,7 @@
 
 #include <string.h>
 #include "donut_flash.h"
+#include "donut_profile.h"
 #if PICO_RP2350
     #include "hardware/structs/powman.h"
 #endif
@@ -16,7 +17,8 @@
 typedef struct __attribute__((packed)) {
     uint32_t t_us;  // microseconds since the run started
     char kind;      // 'R' link stats sample, 'A' accel/throttle snapshot, 'P' RSSI RPM estimate,
-                    // 'D' drive source, 'C' accel correction
+                    // 'D' drive source, 'C' accel correction, 'Q' loop profile (a = PROF_* section,
+                    // b = its worst pass in us over LOGGER_PROFILE_INTERVAL_US)
     uint8_t a;      // R: rssi (-dBm)     A: throttle %   P: confidence * 100   D: RSSI_STATE_*   C: correction * 100
     uint16_t b;     // R: link quality %  A: accel rpm    P: rssi rpm           D: drive rpm      C: corrected accel rpm
 } log_record_t;
@@ -86,6 +88,7 @@ static uint64_t run_start_us = 0;
 static uint64_t killed_since_us = 0;
 static uint64_t last_status_us = 0;
 static uint64_t last_rssi_rpm_us = 0;
+static uint64_t last_profile_us = 0;
 
 static log_event_t events[LOG_MAX_EVENTS];
 static uint32_t event_count = 0;
@@ -291,7 +294,9 @@ static void dump_saved_log(void) {
         (unsigned long)h->version, (unsigned long)h->record_count, (unsigned long)h->dropped,
         (unsigned long)n_events, (unsigned long)(h->version >= 2 ? h->events_dropped : 0));
     // 32 columns; every row prints all of them (TC_COLS = the traction control, heading, battery and current columns left empty)
-    printf("kind,t_us,rssi,lq,throttle_pct,accel_rpm,rssi_rpm,confidence,rssi_state,drive_rpm,correction,accel_rpm_corrected,fs_reasons,fs_ms,ch5,motor,motor_rpm,tc_state,tc_accel_rpm,tc_ceiling,tc_ref_rpm,tc_slip,tc_wheel_rpm,tc_target,hd_state,hd_rpm,hd_quality,hd_err_deg,batt_v,esc_temp_c,esc_i1_a,esc_i2_a\n");
+    // (prof_section / prof_max_us come last; only 'Q' rows fill them, other rows stop at esc_i2_a and
+    // CSV readers treat the missing two as empty)
+    printf("kind,t_us,rssi,lq,throttle_pct,accel_rpm,rssi_rpm,confidence,rssi_state,drive_rpm,correction,accel_rpm_corrected,fs_reasons,fs_ms,ch5,motor,motor_rpm,tc_state,tc_accel_rpm,tc_ceiling,tc_ref_rpm,tc_slip,tc_wheel_rpm,tc_target,hd_state,hd_rpm,hd_quality,hd_err_deg,batt_v,esc_temp_c,esc_i1_a,esc_i2_a,prof_section,prof_max_us\n");
     for (uint32_t i = 0; i < h->record_count; i++) {
         const log_record_t* r = &records[i];
         switch (r->kind) {
@@ -326,6 +331,11 @@ static void dump_saved_log(void) {
                     printf("%u", r->a);
                 }
                 printf(",,\n");
+                break;
+            case 'Q':
+                // loop profile (donut_profile.h): a = PROF_* section, b = its worst pass in that window (us)
+                // kind, t_us, the 30 columns rssi..esc_i2_a empty, then prof_section, prof_max_us
+                printf("Q,%lu,%s%u,%u\n", (unsigned long)r->t_us, ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,", r->a, r->b);
                 break;
             case 'I':
                 // ESC currents (donut_battery.c): a = motor 1 A (255 = none), b = motor 2 A (65535 = none)
@@ -467,6 +477,13 @@ void logger_update(bot_state_t* bot_state, bool live, bool killed) {
                 run_start_us = now;
                 last_status_us = 0;
                 last_rssi_rpm_us = 0;
+                last_profile_us = now;
+                #ifdef LOOP_PROFILE
+                    // drop what built up while not recording (log dumps, flash saves)
+                    for (int i = 0; i < PROF_COUNT; i++) {
+                        profile_take_window_max((prof_section_t)i);
+                    }
+                #endif
                 if (boot_after_watchdog) {
                     push_event(now, 'W', 0, 0, receiver_get_channel(SWITCH_E));
                     boot_after_watchdog = false;
@@ -500,6 +517,17 @@ void logger_update(bot_state_t* bot_state, bool live, bool killed) {
             uint16_t rssi_rpm = bot_state->rssi_rpm > UINT16_MAX ? UINT16_MAX : (uint16_t)bot_state->rssi_rpm;
             push_record(now, 'P', (uint8_t)(conf * 100.0f + 0.5f), rssi_rpm);
         }
+        #ifdef LOOP_PROFILE
+            if (now - last_profile_us >= LOGGER_PROFILE_INTERVAL_US) {
+                last_profile_us = now;
+                for (int i = 0; i < PROF_COUNT; i++) {
+                    int32_t max_us = profile_take_window_max((prof_section_t)i);
+                    if (max_us >= 0) {
+                        push_record(now, 'Q', (uint8_t)i, max_us > UINT16_MAX ? UINT16_MAX : (uint16_t)max_us);
+                    }
+                }
+            }
+        #endif
         return;
     }
 
