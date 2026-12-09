@@ -335,7 +335,7 @@ void drive_update_bot_state(bot_state_t* bot_state, pc_state_t* throttle_pc_stat
         double tank_max = TANK_DRIVE_MAX_THROTTLE;
         double turning_max = TANK_DRIVE_TURNING_MAX_THROTTLE;
         #ifdef TANK_UNLIMITED_CHANNEL
-            // CH11 high: no tank caps (only read here, i.e. while live with real channel data)
+            // CH9 button held: no tank caps (only read here, i.e. while live with real channel data)
             if (receiver_get_channel(TANK_UNLIMITED_CHANNEL) > RECEIVER_MIDDLEST_CHANNEL_VALUE + 400) {
                 tank_max = 1.0;
                 turning_max = 1.0;

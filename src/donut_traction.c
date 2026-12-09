@@ -20,8 +20,10 @@ static bool accel_trusted = false;    // latched once the accelerometer passes T
 static double slip = 0;
 static bool slip_valid = false;
 
+#ifdef TC_TOGGLE_CHANNEL
 static bool button_armed = false;
 static bool button_held = false;
+#endif
 
 // first-order low pass with time constant TC_FILTER_TAU_US; the same filter on the wheel and bot
 // rpm keeps their delays matched, so a spin-up doesn't look like slip just because one lags
@@ -222,9 +224,12 @@ double traction_limit_throttle(double throttle) {
 }
 
 void traction_update_switch(bot_state_t* bot_state) {
+#ifndef TC_TOGGLE_CHANNEL
+    (void)bot_state; // no toggle button: traction control stays at TC_ENABLED_AT_BOOT
+#else
     // same pattern as the CH10 curve button: only trust real channel data, and only accept a press
     // after the button has been seen released
-    uint16_t ch = receiver_get_channel(MOMENTARY_CH9);
+    uint16_t ch = receiver_get_channel(TC_TOGGLE_CHANNEL);
     if (bot_state->is_failsafed) {
         button_armed = false;
         button_held = false;
@@ -240,6 +245,7 @@ void traction_update_switch(bot_state_t* bot_state) {
     } else if (button_held && ch < RECEIVER_MIDDLEST_CHANNEL_VALUE + 200) {
         button_held = false;
     }
+#endif
 }
 
 #else // TRACTION_CONTROL not defined: everything passes through

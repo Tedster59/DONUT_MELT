@@ -179,10 +179,13 @@ void donut_note_loop_blocked(void);
 
 // Caps the melty base throttle during spin-up so the wheels don't burn out (donut_traction.h).
 // While it can act, the left stick goes straight to the throttle (no THROTTLE_PC_P ramp).
-// CH9 toggles it on/off; the transmitter's SWITCH_F middle page shows the state as the drive mode
-// decimal (x.0 off, x.1 uncalibrated, x.2 no ESC telemetry, x.3 watching, x.4 limiting).
+// The transmitter's SWITCH_F middle page shows the state as the drive mode decimal (x.0 off,
+// x.1 uncalibrated, x.2 no ESC telemetry, x.3 watching, x.4 limiting).
 #define TRACTION_CONTROL
 #define TC_ENABLED_AT_BOOT true
+// A momentary button that toggles traction control on/off for back-to-back comparisons. Off now
+// that it works: CH9 is the tank boost button instead (TANK_UNLIMITED_CHANNEL).
+// #define TC_TOGGLE_CHANNEL MOMENTARY_CH9
 
 // Motor rpm (eRPM / MOTOR_POLE_PAIRS) per bot rpm when the wheels aren't slipping. 0 = not
 // calibrated: everything is measured and logged, but the throttle is never limited. Calibrate

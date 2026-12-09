@@ -22,11 +22,12 @@
 // straight to the throttle and traction control is the only limit. Otherwise the old
 // THROTTLE_PC_P ramp is used, like before traction control existed.
 //
-// CH9 (momentary) toggles traction control on/off for back-to-back comparisons. The state shows on
-// the transmitter's SWITCH_F middle page as the decimal of the drive mode (1.3 = melty, TC state 3).
+// It's on from boot (TC_ENABLED_AT_BOOT); TC_TOGGLE_CHANNEL, if defined, is a momentary button
+// that toggles it for back-to-back comparisons. The state shows on the transmitter's SWITCH_F
+// middle page as the decimal of the drive mode (1.3 = melty, TC state 3).
 
 // TC_STATE_* (logged and shown on the transmitter)
-#define TC_STATE_OFF 0            // switched off with CH9 (or TRACTION_CONTROL not defined)
+#define TC_STATE_OFF 0            // switched off with TC_TOGGLE_CHANNEL (or TRACTION_CONTROL not defined)
 #define TC_STATE_UNCALIBRATED 1   // TC_MOTOR_RPM_PER_BOT_RPM is 0: logging only, never limits
 #define TC_STATE_NO_TELEMETRY 2   // ESC eRPM missing or stale: not limiting, old throttle ramp
 #define TC_STATE_WATCHING 3       // running, slip under target, throttle not capped
@@ -44,7 +45,7 @@ void traction_reset(void);
 // true when the drive should skip the THROTTLE_PC_P ramp and let traction control limit instead
 bool traction_controls_throttle(void);
 
-// Call every main loop: handles the CH9 on/off toggle.
+// Call every main loop: handles the TC_TOGGLE_CHANNEL on/off toggle (does nothing without one).
 void traction_update_switch(bot_state_t* bot_state);
 
 uint8_t traction_state(void);
