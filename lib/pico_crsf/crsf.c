@@ -117,22 +117,50 @@ _Static_assert(sizeof(((crsf_instance *)0)->rx_ring) == CRSF_RX_RING_SIZE, "rx_r
 // one instance per hardware UART, for the interrupt handlers
 static crsf_instance *_uart_instances[NUM_UARTS];
 
+// one byte on the wire (start + 8 data + stop bits), in nanoseconds
+#define CRSF_BYTE_NS (10000000000ULL / BAUD_RATE)
+
 static void _crsf_uart_rx(crsf_instance *ins)
 {
+  uart_hw_t *hw = uart_get_hw(ins->uart);
   while (uart_is_readable(ins->uart))
   {
-    uint8_t byte = (uint8_t)uart_get_hw(ins->uart)->dr;
-    uint16_t head = ins->rx_head;
-    uint16_t next = (head + 1) & (CRSF_RX_RING_SIZE - 1);
-    if (next == ins->rx_tail)
+    // The interrupt fires once 4 bytes are waiting (newest one just arrived), or on the RX
+    // timeout 32 bit times after the last byte. Read what's waiting, then date each byte back
+    // from the newest one by one byte time per position.
+    uint32_t now = time_us_32();
+    if ((hw->mis & UART_UARTMIS_RTMIS_BITS) && !(hw->mis & UART_UARTMIS_RXMIS_BITS))
     {
-      ins->rx_overflows++; // ring full: drop the byte, the parser re-syncs on the next frame
-      continue;
+      now -= (uint32_t)(32 * CRSF_BYTE_NS / 10 / 1000); // timeout: the newest byte is 32 bit times old
     }
-    ins->rx_ring[head] = byte;
-    __compiler_memory_barrier(); // store the byte before publishing the new head
-    ins->rx_head = next;
+    uint8_t bytes[32];
+    uint n = 0;
+    while (n < sizeof(bytes) && uart_is_readable(ins->uart))
+    {
+      bytes[n++] = (uint8_t)hw->dr;
+    }
+    for (uint i = 0; i < n; i++)
+    {
+      uint16_t head = ins->rx_head;
+      uint16_t next = (head + 1) & (CRSF_RX_RING_SIZE - 1);
+      if (next == ins->rx_tail)
+      {
+        ins->rx_overflows++; // ring full: drop the byte, the parser re-syncs on the next frame
+        continue;
+      }
+      ins->rx_ring[head] = bytes[i];
+      ins->rx_time[head] = now - (uint32_t)((n - 1 - i) * CRSF_BYTE_NS / 1000);
+      __compiler_memory_barrier(); // store the byte before publishing the new head
+      ins->rx_head = next;
+    }
   }
+}
+
+uint64_t crsf_frame_start_us(crsf_instance *ins)
+{
+  // widen the 32-bit stamp against the 64-bit timer (fine for frames under ~71 minutes old)
+  uint64_t now = time_us_64();
+  return now - (uint32_t)((uint32_t)now - ins->frame_start_us);
 }
 
 static void _crsf_uart0_irq(void) { _crsf_uart_rx(_uart_instances[0]); }
@@ -448,6 +476,7 @@ bool crsf_process_frame(crsf_instance *ins, uint8_t *frameIndex, uint8_t *frameL
       DEBUG_WARN("Invalid sync byte: %04x", currentByte);
       return false;
     }
+    ins->frame_start_us = ins->current_byte_us;
     ins->incoming_frame[(*frameIndex)++] = currentByte;
     return true;
   }
@@ -566,6 +595,7 @@ void crsf_process_frames(crsf_instance *ins)
   {
     uint16_t tail = ins->rx_tail;
     uint8_t currentByte = ins->rx_ring[tail];
+    ins->current_byte_us = ins->rx_time[tail];
     ins->rx_tail = (tail + 1) & (CRSF_RX_RING_SIZE - 1);
     crsf_process_frame(ins, &ins->frame_index, &ins->frame_length, &ins->crc_index, currentByte);
   }

@@ -144,6 +144,13 @@ scale (KS 0.005), template fundamental pinned so the frame can't creep.
 - Next: floor run on the current build; if flutter matters, try `RSSI_HEADING_KP` 0.3; then calibrate
   `RSSI_HEADING_LATENCY_US` (does forward need a different trim at 1500 vs 2500 rpm?)
   (`python tools/dump_log.py --plot-only <csv>` prints a heading summary and plots the tracker state).
+- **RSSI timestamps (2026-12-09):** samples were stamped when the main loop parsed them. While spinning,
+  a loop pass takes up to ~1 ms (traction control, DShot telemetry, heading code), so in the Nov 20
+  spin logs ~20% of samples sat >300 µs off the 1 kHz packet grid (up to 12° at 2000 rpm); the
+  Nov 14–15 logs and bench logs were within ~±100 µs. Now stamped in the CRSF UART interrupt (sync byte
+  arrival). Next spin log: `python tools/rssi_jitter.py <csv>` shows what's left (the ELRS side). Only
+  if that's still large: add an "age since packet ISR" field in the ELRS fork. The stamps are now
+  ~0.2 ms earlier on average, a fixed heading shift of a few degrees that the trim covers.
 - Telemetry: the RSSI page is switch C at the position where Bat% = 1; Volt 3.0 locked / 4.0 holding.
   The user saw 0.0 on two runs, most likely on the main page (Bat% 3, whose Capa also changes); unconfirmed.
 - The ELRS Lite has one ceramic chip antenna; pattern harmonics are only ~0.3–1.4 dB against ~5 dB

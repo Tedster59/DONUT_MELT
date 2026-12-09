@@ -49,9 +49,10 @@ double receiver_get_percent_for_channel(Channel channel) {
 }
 
 void on_link_stats(const link_statistics_t link_stats) {
-    // the crsf library doesn't timestamp frames, so stamp on arrival. This runs from
-    // receiver_update() in the main loop, so jitter is ~one loop iteration.
-    uint64_t now_us = time_us_64();
+    // when the frame arrived on the UART (stamped in the RX interrupt). This callback runs from
+    // receiver_update() in the main loop, up to ~1 ms later while spinning; stamping here instead
+    // put ~20% of samples more than 300 us off the 1 kHz packet grid in the Nov 20 spin logs.
+    uint64_t now_us = crsf_frame_start_us(&_user_crsf_instance);
     rssi_rpm_add_sample(now_us, link_stats.rssi);
     rssi_heading_add_sample(now_us, link_stats.rssi);
     #ifdef USE_FLASH_LOGGER

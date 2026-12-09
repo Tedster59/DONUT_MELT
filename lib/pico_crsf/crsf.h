@@ -181,9 +181,14 @@ typedef struct
 	// than that (an I2C accelerometer read, a printf burst) used to drop bytes and lose frames.
 	// The interrupt moves bytes out as they arrive; CRSF_RX_RING_SIZE bytes cover ~5.5ms of stall.
 	volatile uint8_t rx_ring[512];
+	// arrival time of each byte in rx_ring (low 32 bits of the microsecond timer), so frames are
+	// timestamped when they arrive rather than when the main loop gets round to parsing them
+	volatile uint32_t rx_time[512];
 	volatile uint16_t rx_head;      // next write index, only written by the interrupt
 	volatile uint16_t rx_tail;      // next read index, only written by crsf_process_frames
 	volatile uint32_t rx_overflows; // bytes dropped because the ring was full
+	uint32_t current_byte_us;       // arrival time of the byte being parsed
+	uint32_t frame_start_us;        // arrival time of the current frame's sync byte
 } crsf_instance;
 
 #define CRSF_RX_RING_SIZE 512 // must match rx_ring above, and be a power of 2
@@ -212,6 +217,10 @@ extern "C"
 	void crsf_begin(crsf_instance *ins, uart_inst_t *uart, uint8_t rx, uint8_t tx);
 	void crsf_end(crsf_instance *ins);
 	uint32_t crsf_rx_overflows(crsf_instance *ins);
+
+	// When the frame being handled (call from a callback) started arriving: the time_us_64() at
+	// which its sync byte came in on the UART, to within about one byte time (~11us at 921600).
+	uint64_t crsf_frame_start_us(crsf_instance *ins);
 	void crsf_process_frames(crsf_instance *ins);
 	void crsf_send_telem(crsf_instance *ins);
 	bool crsf_process_frame(crsf_instance *ins, uint8_t *frameIndex, uint8_t *frameLength, uint8_t *crcIndex, uint8_t currentByte);
