@@ -81,7 +81,10 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
   / max per 100 ms, ~1.6° at 2000 rpm) vs core 0's 2.3 ms; DShot frame ~15 µs average idle, ~55 µs
   worst; core 0 ~15,000 passes/s idle (13,900 before, when it also ran the DShot interrupt).
   `z` (core 0 blocked 5 s) → core 1 cut after 20 ms, ESC frames uninterrupted.
-  **Not yet tested: translation (right stick in melty) and a real spin.**
+  Translation wheels up (`board2_core1_translation.csv`): the motors swing in opposite phase
+  (corr −0.92, ±450 rpm) at the rotation rate the drive believes (5–6 Hz from accel noise). Wheels
+  up, traction control sits at its 5% minimum cap (96% limiting: wheels turn, bot doesn't), which
+  also limits the translation swing; expected on the bench. **Not yet tested: a real spin.**
 
 ## Boards
 
