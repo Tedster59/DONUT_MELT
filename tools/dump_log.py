@@ -35,7 +35,7 @@ def download(port, out_path, timeout_s=60):
         ser.reset_input_buffer()
         ser.write(b"d")
         lines = []
-        ncols = None    # from the header line
+        widths = set()  # allowed column counts, from the header line
         garbled = 0     # lines with bytes lost in the USB transfer
         started = False
         deadline = time.time() + timeout_s
@@ -56,13 +56,17 @@ def download(port, out_path, timeout_s=60):
                 break
             if line.startswith("kind,"):
                 ncols = len(line.split(","))
+                widths = {ncols}
+                if line.endswith(",prof_section,prof_max_us"):
+                    # only 'Q' rows carry the two loop profile columns; the others stop before them
+                    widths.add(ncols - 2)
                 lines.append(line)
                 deadline = time.time() + 5
             elif line and line[0] in RECORD_KINDS + "".join(EVENT_KINDS):
                 # USB serial occasionally drops bytes; a damaged line has the wrong column count,
                 # a line break inside it, or no timestamp. Keep only intact lines.
                 fields = line.split(",")
-                if ("\r" in line or (ncols is not None and len(fields) != ncols)
+                if ("\r" in line or (widths and len(fields) not in widths)
                         or len(fields) < 2 or not fields[1].isdigit()):
                     garbled += 1
                 else:
@@ -85,7 +89,7 @@ CUT_REASONS = {1: "failsafe", 2: "killswitch"}
 EVENT_KINDS = ("F", "f", "W", "L", "l", "K", "k", "G", "B")
 BOOT_REASONS = {1: "power-on", 2: "BROWNOUT", 4: "SUPPLY GLITCH", 8: "RUN pin", 16: "WATCHDOG TIMEOUT",
                 32: "reboot after flashing (bootrom/picotool)"}
-RECORD_KINDS = "RAPDCMTUVSHJEI"
+RECORD_KINDS = "RAPDCMTUVSHJEIQ"
 HD_STATES = {0: "idle", 1: "acquiring", 2: "locked", 3: "holding"}
 TC_STATES = {0: "off", 1: "uncalibrated", 2: "no ESC telemetry", 3: "watching", 4: "limiting"}
 

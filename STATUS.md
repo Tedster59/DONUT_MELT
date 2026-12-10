@@ -47,7 +47,8 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Boards 1–3 are flashed with `5b11ab0` (not yet the CH9 boost or the interrupt timestamps).
+Boards 1 and 3 are flashed with `5b11ab0` (not yet the CH9 boost or the interrupt timestamps);
+board 2 with `dual-core` `7359162` (profiling build).
 
 ## Dual core (dual-core branch)
 
@@ -55,10 +56,17 @@ In melty the main loop switches the heading LED and picks the translation motor 
 the DShot timer resends the last throttle, so every edge lands up to one loop pass late. Loop pass
 time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs typical / 600 µs worst
 1%; Nov 20 ~120 / 925 µs; with the heading tracker ~310 / 1233 µs. 1 ms = 12° at 2000 rpm.
-- Step 1 (done, not yet run on the bot): `LOOP_PROFILE` times each part of the loop and logs each
+- Step 1 (done): `LOOP_PROFILE` times each part of the loop and logs each
   part's worst pass per 100 ms ('Q' records, ~120/s: the log holds ~2 s less);
   `dump_log.py` prints a table per rpm band. `LOOP_PROFILE_DIAGNOSTICS` adds a USB "LOOP" line per second.
-  Suspect: the I2C accelerometer reads (~0.6 ms per pair, every 2 ms under traction control).
+  First data, `board2_wheels_up_melty.csv` (board 2 wheels up, melty to 23% throttle, bot not
+  spinning so no heading tracker load): worst pass per 100 ms median 177 µs, 90% 1.28 ms, max 2.0 ms;
+  1 window in 5 had a pass > 1 ms. Accelerometer pair read 540–580 µs every time; traction control
+  ~710 µs (one read); drive up to 1.56 ms (traction + the drive's own read); RSSI rpm up to ~260 µs;
+  DShot interrupt ~30 µs × ~4500/s ≈ 14% CPU; everything else < 90 µs. The SPI accelerometers would
+  remove most of it. Still needed: a real spin (heading tracker at speed).
+  RSSI interrupt timestamps confirmed in the same log: p5 −90 / p95 +113 µs vs the packet grid,
+  none > 300 µs despite 2 ms loop passes, so the ELRS-side "age" field doesn't look worth doing.
 - Step 2 (plan): core 1 runs only the LED and both motor throttles (and the DShot timer) in a tight
   loop from a small "spin plan" core 0 publishes (rotation period, angle reference time, LED offset
   and width, base throttle, translation amount/direction, motors enabled). Core 0 keeps everything
@@ -70,7 +78,7 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
 | Board | Accel offsets | Flashed with |
 |---|---|---|
 | 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4) | measured with `z` | latest `rssi-heading` (`BOARD_ID 1`, `BOT_3LB`) |
-| 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | latest `rssi-heading` (`BOARD_ID 2`, `BOT_3LB`); receiver linked |
+| 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` `7359162` (`BOARD_ID 2`, `BOT_3LB`); harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
 | 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | latest `rssi-heading` (`BOARD_ID 3`, `BOT_1LB`). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
@@ -210,7 +218,6 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
 
 - 1lb bot: gentle spins, then check the traction ratio (1.90) and sag from the log; trim the heading
   LED (offset 0.25 is a guess).
-- Board 2: wheels-up checks with a battery (tank all four ways, switch F) before it runs.
 - Radio: discover VSpd, rename Batt, add the 3.50 V/cell alarm.
 - Beetle: a spin-up log to see peak current and voltage sag.
 - Floor run on the lock-drop fix; KP if flutter matters; then latency calibration.
