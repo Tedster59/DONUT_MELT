@@ -1,5 +1,6 @@
 #include "donut_config.h"
 #include "donut_profile.h"
+#include "donut_core1.h"
 
 static bot_state_t bot_state = {
     #ifdef LIE_ABOUT_INPUT
@@ -198,6 +199,18 @@ static void input_lockout_update(void) {
     if (motor_outputs_suspended()) {
         motor_outputs_resume();
     }
+    // core 1 cut the motors because this core stopped publishing for CORE1_PLAN_TIMEOUT_US: treat
+    // it like any other blocked loop (it stays cut until the drive code has stopped the motors)
+    bool was_driving;
+    uint32_t stale_us;
+    if (core1_take_stale_cut(&was_driving, &stale_us)) {
+        printf("CORE1 cut the motors%s: no plan from core 0 for %lu ms\n",
+            was_driving ? " WHILE DRIVING" : " (already stopped)", (unsigned long)(stale_us / 1000));
+        donut_note_loop_blocked();
+        #ifdef USE_FLASH_LOGGER
+            logger_log_event('X', was_driving ? 1 : 0, stale_us, receiver_get_channel(SWITCH_E));
+        #endif
+    }
 }
 
 // true when the drive code is allowed to run the motors
@@ -326,7 +339,7 @@ void always() {
         #endif
     #endif
 
-    watchdog_update(); // keep watchdog happy
+    core1_watchdog_feed(); // keep the watchdog happy, as long as core 1 is still running too
 }
 
 #ifndef RUNNING_A_TEST

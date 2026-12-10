@@ -40,7 +40,9 @@ typedef struct __attribute__((packed)) {
     uint32_t t_us;      // microseconds since the run started
     char kind;          // 'F' failsafe started, 'f' failsafe cleared, 'W' this run followed a watchdog reboot,
                         // 'L' stopped being live, 'l' live again, 'K' killswitch on, 'k' killswitch off,
-                        // 'G' CH5 glitch filtered by the killswitch debounce, 'B' why the board last booted
+                        // 'G' CH5 glitch filtered by the killswitch debounce, 'B' why the board last booted,
+                        // 'X' core 1 cut the motors: core 0 stopped publishing (reasons 1 = was driving,
+                        // value_us = how old the last plan was)
     uint8_t reasons;    // F: FAILSAFE_REASON_* bits   L: LOG_CUT_* bits   G: LOG_GLITCH_* (which way it read)
     uint8_t lq;         // last link stats link quality %
     uint8_t rssi;       // last link stats RSSI (-dBm)
@@ -369,7 +371,7 @@ static void dump_saved_log(void) {
             e = (log_event_t){ .t_us = old.t_us, .kind = old.kind, .reasons = old.reasons, .lq = old.lq,
                                .rssi = old.rssi, .value_us = old.value_us, .ch5 = UINT16_MAX };
         }
-        if (e.kind == 0 || strchr("FfWLlKkGB", e.kind) == NULL) {
+        if (e.kind == 0 || strchr("FfWLlKkGBX", e.kind) == NULL) {
             continue;
         }
         printf("%c,%lu,%u,%u,,,,,,,,,%u,%.1f,", e.kind, (unsigned long)e.t_us, e.rssi, e.lq, e.reasons,

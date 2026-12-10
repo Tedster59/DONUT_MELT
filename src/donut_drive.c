@@ -1,9 +1,6 @@
 #include "donut_drive.h"
 #include "donut_profile.h"
-
-#ifndef TRANSLATION_LEAD_US
-    #define TRANSLATION_LEAD_US 0
-#endif
+#include "donut_core1.h"
 
 // takes into account curr_drive_mode whereas donut_is_throttle_zero does not 
 uint8_t drive_is_throttle_zero() {
@@ -59,8 +56,9 @@ void handle_tank(bot_state_t* bot_state, double left_y_percent, double right_y_p
     uint16_t right_throttle = percentThrottleToThrottleCommand(right_y_percent);
 
     #ifndef NO_MOTOR_SPINNING
-        motor_motor1_set_throttle(left_throttle);
-        motor_motor2_set_throttle(right_throttle);
+        motor_set_throttles(left_throttle, right_throttle);
+    #else
+        motor_stop_all(); // still tells core 1 that core 0 is running
     #endif
 }
 
@@ -75,44 +73,9 @@ void handle_one_stick_tank(bot_state_t* bot_state, double right_y_percent, doubl
     handle_tank(bot_state, -right_x_percent, -right_x_percent, right_x_percent);
 }
 
-void handle_all_spin(bot_state_t* bot_state, double left_y_percent, double right_y_percent, uint64_t time_elapsed_this_rotation_us, uint64_t us_per_rotation, double half_rotation_time, double motor_off_edge_time) {
-    double distance_to_edge = fmin(1 - fabs(left_y_percent), fabs(left_y_percent));  
-
-    // here's a desmos link for what the calculated motor throttles 
-    // look like for various values of left_y_percent and right_y_percent
-    // link here: https://www.desmos.com/calculator/iwp9mwik4o
-
-    // the names "more" and "less" are true in the case of moving forwards 
-    // and reversed in the case of moving backwards
-
-    // Sinusoidal control: modulate it based on where you are in the rotation:
-
-    // TRANSLATION_LEAD_US: the wheel force follows the throttle a few ms late (ESC response, rotor
-    // inertia), so the push landed later in the rotation than commanded and the bot travelled at an
-    // angle to the heading LED (30-45 deg at ~2000 rpm, gone when the stick is released). Evaluating
-    // the modulation this far ahead makes the push land on the heading. A fixed time is the right
-    // angle at every rpm (lead deg = 360 * rpm / 60 * lead_us / 1e6) and either spin direction.
-    double angle = (2 * M_PI) * (((double)time_elapsed_this_rotation_us + TRANSLATION_LEAD_US) / (double)us_per_rotation);
-    double sinVal = cos(angle);
-
-    double more_motor_percent_throttle = left_y_percent + distance_to_edge * right_y_percent * sinVal;
-    double less_motor_percent_throttle = left_y_percent + distance_to_edge * -right_y_percent * sinVal;
-
-    // printf("more_motor_percent_throttle=%lf | ", more_motor_percent_throttle);
-    // printf("less_motor_percent_throttle=%lf \n", less_motor_percent_throttle);
-
-    handle_tank(bot_state, more_motor_percent_throttle, less_motor_percent_throttle, 0);
-    
-    // No longer needed with sinusoidal control. it auto-handles it :)
-
-    // if (time_elapsed_this_rotation_us >= motor_off_edge_time &&
-    //    time_elapsed_this_rotation_us <= half_rotation_time - motor_off_edge_time) {
-    //    handle_tank(bot_state, more_motor_percent_throttle, less_motor_percent_throttle, 0);
-    // } else if (time_elapsed_this_rotation_us >= half_rotation_time + motor_off_edge_time &&
-    //    time_elapsed_this_rotation_us <= us_per_rotation - motor_off_edge_time) {
-    //    handle_tank(bot_state, less_motor_percent_throttle, more_motor_percent_throttle, 0);    
-    //}
-}
+// The melty motor throttles (sinusoidal translation, TRANSLATION_LEAD_US) and the heading LED arc are
+// worked out on core 1 from the spin plan handle_spin publishes (donut_core1.c: spin_throttles,
+// spin_led), at the moment each DShot frame goes out and continuously for the LED.
 
 // true while RSSI is meant to be driving but the drive is on the accelerometer fallback
 static bool rpm_fallback_active(bot_state_t* bot_state) {
@@ -121,26 +84,6 @@ static bool rpm_fallback_active(bot_state_t* bot_state) {
     #else
         return false;
     #endif
-}
-
-void handle_spin_led(uint64_t time_elapsed_this_rotation_us, uint64_t us_per_rotation, uint64_t led_on_us, bool strobe) {
-    // time_elapsed_this_rotation_us == 0 is "forward" for the sake of spin led purposes
-
-    #ifdef RSSI_RPM_FALLBACK_LED_STROBE_US
-        // accel fallback: blank the heading arc every other half period so it visibly strobes
-        if (strobe && (time_us_64() / (RSSI_RPM_FALLBACK_LED_STROBE_US / 2)) % 2) {
-            led_set_and_update_state(0);
-            return;
-        }
-    #endif
-
-    // if facing left side or right side of 0 within led_on_us/2 us
-    if (time_elapsed_this_rotation_us >= us_per_rotation - led_on_us/2 || 
-        time_elapsed_this_rotation_us <= led_on_us/2) {
-        led_set_and_update_state(1);
-    } else {
-        led_set_and_update_state(0);
-    }
 }
 
 void handle_spin(bot_state_t* bot_state, double left_y_percent, double right_y_percent, double right_x_percent, double (*get_rpm)(double, double)) {
@@ -204,33 +147,31 @@ void handle_spin(bot_state_t* bot_state, double left_y_percent, double right_y_p
         }
     }
 
-    double led_on_us = fmin(MAX_LED_PERCENT_DURATION, fmax(MIN_LED_PERCENT_DURATION, fabs(left_y_percent))) * us_per_rotation;
-
-    double half_rotation_time = us_per_rotation/2;
-    double motor_off_edge_time = (half_rotation_time - MOTOR_ON_PERCENT_DURATION*us_per_rotation)/2;
-
-    if (is_close_enough(right_y_percent, 0, 0.1)) {
-        // this should just fully spin in circles
-        handle_all_spin(bot_state, left_y_percent, 0, time_elapsed_this_rotation_us, us_per_rotation, half_rotation_time, motor_off_edge_time);
-    } else {
-        // this should translate in the direction dictated by right_y_percent
-        handle_all_spin(bot_state, left_y_percent, right_y_percent, time_elapsed_this_rotation_us, us_per_rotation, half_rotation_time, motor_off_edge_time);
-    }
-
-    // the heading led triggers at an offset time from the "0" point because of LED_OFFSET_PERCENT 
-    // if the robot is spinning in reverse then the offset time needs to change to us_per_rotation - led_offset_us
-
-    // this makes the led blink at the "end" of a rotation as opposed to the "start" 
-    // The above line assumes that LED_OFFSET_PERCENT < 0.5, (it still works if it is > 0.5 tho because modulo) 
-
-    // desmos graph with the math: https://www.desmos.com/calculator/cpiiyqxjgb
-    
-    float led_offset_us = LED_OFFSET_PERCENT*us_per_rotation;
-    if (left_y_percent < 0) {
-        led_offset_us = us_per_rotation-led_offset_us;
-    }
-    handle_spin_led(fmod(time_elapsed_this_rotation_us+led_offset_us, us_per_rotation), us_per_rotation, led_on_us,
-        !heading_locked && rpm_fallback_active(bot_state));
+    // Publish the rotation model for core 1: where in the rotation the bot is now, and the period.
+    // Core 1 extrapolates from it until the next pass, so the LED edges and the translation push no
+    // longer wait for this loop to come round.
+    //
+    // LED: on for clamp(|throttle|, MIN, MAX) of a rotation, centred on the heading shifted by
+    // LED_OFFSET_PERCENT (mirrored when spinning in reverse, so it's at the "end" of the rotation
+    // either way); desmos graph with the math: https://www.desmos.com/calculator/cpiiyqxjgb
+    double led_fraction = fmin(MAX_LED_PERCENT_DURATION, fmax(MIN_LED_PERCENT_DURATION, fabs(left_y_percent)));
+    spin_plan_t plan = {
+        .t_ref_us = now,
+        .frac_ref = time_elapsed_this_rotation_us / us_per_rotation,
+        .us_per_rotation = us_per_rotation,
+        #ifdef NO_MOTOR_SPINNING
+            .base = 0,
+            .translation = 0,
+        #else
+            .base = left_y_percent,
+            // translate in the direction dictated by right_y_percent, or just spin
+            .translation = is_close_enough(right_y_percent, 0, 0.1) ? 0 : right_y_percent,
+        #endif
+        .led_offset_frac = left_y_percent < 0 ? 1 - LED_OFFSET_PERCENT : LED_OFFSET_PERCENT,
+        .led_half_width_frac = led_fraction / 2,
+        .led_strobe = !heading_locked && rpm_fallback_active(bot_state),
+    };
+    core1_set_spin(&plan);
 
     // if we have completed a rotation, get ready for next rotation (the tracker handles this itself)
     if (!heading_locked && time_elapsed_this_rotation_us >= us_per_rotation) {

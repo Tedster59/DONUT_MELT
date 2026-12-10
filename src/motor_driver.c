@@ -1,32 +1,21 @@
 #include "motor_driver.h"
 #include "donut_profile.h"
+#include "donut_core1.h"
 #include "hardware/sync.h"
+
+// The DShot frames are sent from core 1 (donut_core1.c, motor_send_frames). Core 0 only sets what
+// they carry: motor_motor1_set_throttle etc. publish fixed throttles to core 1.
 
 static BidirDShotX1* MOTOR1;
 static BidirDShotX1* MOTOR2;
 
-volatile uint16_t MOTOR1_throttle;
-volatile uint16_t MOTOR2_throttle;
-
 static bot_state_t* _user_bot_state;
 
-static struct repeating_timer set_throttle_timer;
-
 static uint64_t _motors_init_us = 0;
-static bool _outputs_running = false;
+static volatile bool _outputs_running = false;
 
-// DShot frame period. POSITIVE so the next frame is scheduled from when this one was sent: with a
-// negative period the SDK schedules from the previous target time, so after any stretch with
-// interrupts off (a 45-400 ms flash sector erase) it fired back to back to catch up, ~225 calls
-// after one erase. Each call restarts the PIO mid-frame (sendRaw12Bit), so the ESCs got bursts of
-// chopped, spliced frames; with DShot's 4-bit CRC about 1 in 16 of those passes as a random
-// throttle, which the ESC then holds through the next erase. That is the most likely cause of the
-// motors running at full power for several seconds after a kill (during the log save).
-#define DSHOT_FRAME_INTERVAL_US 200
-
-// Bidirectional DShot telemetry, written only from the timer interrupt below. Every field is
-// 32 bits so each one is read atomically; motor_get_telemetry copies them with interrupts off
-// so the snapshot is consistent too.
+// Bidirectional DShot telemetry, written only by core 1 (motor_send_frames) and read by core 0
+// (motor_get_telemetry), both under _telemetry_lock so the snapshot is consistent.
 typedef struct {
     uint32_t erpm;
     uint32_t last_erpm_us;   // time_us_32() of the last valid eRPM packet (0 = none yet)
@@ -45,13 +34,16 @@ typedef struct {
 } motor_telemetry_state_t;
 
 static volatile motor_telemetry_state_t _telemetry[2];
+static spin_lock_t* _telemetry_lock;
 
 // The ESC answers each frame ~30us after it ends, and the answer has finished arriving well
 // within the 200us frame interval, so reading right before the next send picks up exactly the
 // answer to the previous frame.
 static void read_telemetry(BidirDShotX1* motor, volatile motor_telemetry_state_t* t) {
     uint32_t value;
-    switch (BidirDShotX1_getTelemetryPacket(motor, &value)) {
+    BidirDshotX1TelemetryType type = BidirDShotX1_getTelemetryPacket(motor, &value);
+    uint32_t save = spin_lock_blocking(_telemetry_lock);
+    switch (type) {
         case BIDIR_ERPM:
             t->erpm = value;
             t->last_erpm_us = time_us_32();
@@ -82,6 +74,7 @@ static void read_telemetry(BidirDShotX1* motor, volatile motor_telemetry_state_t
             t->other_packets++;
             break;
     }
+    spin_unlock(_telemetry_lock, save);
 }
 
 // Beacon: DShot command 1 makes the ESC beep its motor without turning it (ESCs only accept
@@ -134,24 +127,25 @@ static void send_motor(BidirDShotX1* motor, uint8_t number, uint16_t throttle, u
     }
 }
 
-bool set_throttle_callback(struct repeating_timer *t) {
+void motor_send_frames(uint16_t m1_throttle, uint16_t m2_throttle) {
+    if (!_outputs_running) {
+        return; // suspended (flash write): the ESCs see a clean signal loss
+    }
     PROF_START(PROF_DSHOT_IRQ);
     read_telemetry(MOTOR1, &_telemetry[0]);
     read_telemetry(MOTOR2, &_telemetry[1]);
 
     uint32_t now = time_us_32();
-    send_motor(MOTOR1, 1, MOTOR1_throttle, now);
-    send_motor(MOTOR2, 2, MOTOR2_throttle, now);
-    // led_toggle();
+    send_motor(MOTOR1, 1, m1_throttle, now);
+    send_motor(MOTOR2, 2, m2_throttle, now);
     PROF_STOP(PROF_DSHOT_IRQ);
-    return true;
 }
 
 bool motor_get_telemetry(uint8_t motor, motor_telemetry_t* out) {
     if (motor < 1 || motor > 2) {
         return false;
     }
-    uint32_t irq = save_and_disable_interrupts();
+    uint32_t irq = spin_lock_blocking(_telemetry_lock);
     const volatile motor_telemetry_state_t* t = &_telemetry[motor - 1];
     uint32_t erpm = t->erpm;
     uint32_t last_erpm_us = t->last_erpm_us;
@@ -163,7 +157,7 @@ bool motor_get_telemetry(uint8_t motor, motor_telemetry_t* out) {
     uint32_t voltage_q = t->voltage_q, last_voltage_us = t->last_voltage_us;
     uint32_t temperature_c = t->temperature_c, last_temperature_us = t->last_temperature_us;
     uint32_t current_a = t->current_a, last_current_us = t->last_current_us;
-    restore_interrupts(irq);
+    spin_unlock(_telemetry_lock, irq);
 
     uint32_t now = time_us_32();
     out->voltage_v = voltage_q * 0.25f;
@@ -179,22 +173,30 @@ bool motor_get_telemetry(uint8_t motor, motor_telemetry_t* out) {
     return last_erpm_us != 0;
 }
 
-// throttle range is 0-2000, 0 in 3D mode (forward-backward) is stopped
+// throttle range is 0-2000, 0 in 3D mode (forward-backward) is stopped. Each call publishes fixed
+// throttles to core 1 (replacing a spin plan) and counts as core 0 being alive.
+void motor_set_throttles(uint16_t m1_throttle, uint16_t m2_throttle) {
+    core1_set_fixed(m1_throttle, m2_throttle);
+}
+
 void motor_motor1_set_throttle(uint16_t throttle) {
-    MOTOR1_throttle = throttle;
+    uint16_t m2;
+    core1_get_fixed(NULL, &m2, NULL);
+    core1_set_fixed(throttle, m2);
 }
 
 void motor_motor2_set_throttle(uint16_t throttle) {
-    MOTOR2_throttle = throttle;
+    uint16_t m1;
+    core1_get_fixed(&m1, NULL, NULL);
+    core1_set_fixed(m1, throttle);
 }
 
 void motor_set_throttle_for_all(uint16_t throttle) {
-    motor_motor1_set_throttle(throttle);
-    motor_motor2_set_throttle(throttle);
+    core1_set_fixed(throttle, throttle);
 }
 
 void motor_stop_all() {
-    motor_set_throttle_for_all(0);
+    core1_set_fixed(0, 0);
 }
 
 void motor_init_all(int dshot_speed, int motor1_pin, PIO motor1_pio, int motor2_pin, PIO motor2_pio, bot_state_t* user_bot_state) {
@@ -206,14 +208,14 @@ void motor_init_all(int dshot_speed, int motor1_pin, PIO motor1_pio, int motor2_
     }
 
     _user_bot_state = user_bot_state;
+    _telemetry_lock = spin_lock_instance(spin_lock_claim_unused(true));
 
     motor_stop_all();
-
-    add_repeating_timer_us(DSHOT_FRAME_INTERVAL_US, set_throttle_callback, NULL, &set_throttle_timer);
     _outputs_running = true;
+    core1_start(); // sends the frames from now on
 
     // Only zero throttle is ever sent at boot, and boot never blocks. DShot ESCs arm on zero-throttle
-    // frames, which the timer above sends from now on; donut_is_live() keeps the bot down until
+    // frames, which core 1 sends from now on; donut_is_live() keeps the bot down until
     // MOTOR_ESC_ARM_HOLD_MS after this, so the ESCs have time to arm before any throttle is allowed.
     //
     // This used to send 0 - 1000 - 0 with sleep_ms() between (5 s). The DShot library turns 1000
@@ -228,7 +230,6 @@ void motor_outputs_suspend(void) {
     if (!_outputs_running) {
         return;
     }
-    cancel_repeating_timer(&set_throttle_timer);
     _outputs_running = false;
     motor_stop_all();
 }
@@ -238,13 +239,15 @@ void motor_outputs_resume(void) {
         return;
     }
     motor_stop_all();
-    add_repeating_timer_us(DSHOT_FRAME_INTERVAL_US, set_throttle_callback, NULL, &set_throttle_timer);
     _outputs_running = true;
     _motors_init_us = time_us_64(); // the ESCs saw the signal stop: give them the arm hold again
 }
 
 bool motor_beacon(uint8_t motor, uint32_t duration_ms) {
-    if (motor < 1 || motor > 2 || MOTOR1_throttle != 0 || MOTOR2_throttle != 0 || !_outputs_running) {
+    uint16_t m1, m2;
+    bool spinning;
+    core1_get_fixed(&m1, &m2, &spinning);
+    if (motor < 1 || motor > 2 || m1 != 0 || m2 != 0 || spinning || !_outputs_running) {
         return false;
     }
     _beacon_until_us = time_us_32() + duration_ms * 1000;

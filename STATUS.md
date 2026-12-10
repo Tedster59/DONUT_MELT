@@ -48,7 +48,7 @@ within each section. Details live in the commit messages and the comments next t
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
 Boards 1 and 3 are flashed with `5b11ab0` (not yet the CH9 boost or the interrupt timestamps);
-board 2 with `dual-core` `7359162` (profiling build).
+board 2 with the `dual-core` core 1 build (bench variant with `LOOP_PROFILE_DIAGNOSTICS` on).
 
 ## Dual core (dual-core branch)
 
@@ -67,18 +67,28 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
   remove most of it. Still needed: a real spin (heading tracker at speed).
   RSSI interrupt timestamps confirmed in the same log: p5 −90 / p95 +113 µs vs the packet grid,
   none > 300 µs despite 2 ms loop passes, so the ELRS-side "age" field doesn't look worth doing.
-- Step 2 (plan): core 1 runs only the LED and both motor throttles (and the DShot timer) in a tight
-  loop from a small "spin plan" core 0 publishes (rotation period, angle reference time, LED offset
-  and width, base throttle, translation amount/direction, motors enabled). Core 0 keeps everything
-  else. Needs: core 1 cuts the motors itself if the plan goes stale; a core 1 heartbeat for the
-  watchdog; core 1 code in RAM and the flash-write motor stop coordinated with core 1.
+- Step 2 (done 2026-12-09, `donut_core1.c`): core 1 sends both DShot frames (no more timer
+  interrupt) and, while spinning, drives the heading LED. Core 0 publishes a plan on every pass:
+  fixed throttles, or the rotation model (time, rotation fraction, period) + base throttle,
+  translation, LED offset/width/strobe. Core 1 evaluates it when each frame goes out and
+  continuously for the LED. Safety: sequence-counted plan; no plan for `CORE1_PLAN_TIMEOUT_US`
+  (20 ms) → core 1 cuts to zero and holds until core 0 publishes a stop, core 0 starts the input
+  lockout, prints "CORE1 cut ..." and logs an `X` event; watchdog only fed while core 1's heartbeat
+  moves (`CORE1_HEARTBEAT_TIMEOUT_US` 50 ms); flash writes pause core 1 (`flash_safe_execute`).
+  Core 1's loop runs from RAM: from flash it slowed core 0 by ~20% (shared flash cache).
+  Bench (board 2, wheels up, `board2_core1_bench.csv`): tank, CH9, melty LED, switch F all fine;
+  no `X` events; log save with core 1 paused OK. Core 1 worst pass 63 / 108 / 136 µs (median / 90%
+  / max per 100 ms, ~1.6° at 2000 rpm) vs core 0's 2.3 ms; DShot frame ~15 µs average idle, ~55 µs
+  worst; core 0 ~15,000 passes/s idle (13,900 before, when it also ran the DShot interrupt).
+  `z` (core 0 blocked 5 s) → core 1 cut after 20 ms, ESC frames uninterrupted.
+  **Not yet tested: translation (right stick in melty) and a real spin.**
 
 ## Boards
 
 | Board | Accel offsets | Flashed with |
 |---|---|---|
 | 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4) | measured with `z` | latest `rssi-heading` (`BOARD_ID 1`, `BOT_3LB`) |
-| 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` `7359162` (`BOARD_ID 2`, `BOT_3LB`); harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
+| 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` core 1 build (`BOARD_ID 2`, `BOT_3LB`); harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
 | 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | latest `rssi-heading` (`BOARD_ID 3`, `BOT_1LB`). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 

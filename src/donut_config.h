@@ -336,6 +336,12 @@ void donut_note_loop_blocked(void);
 
 //----------MISC----------
 
+// Core 1 output timing (donut_core1.h). Core 0 publishes the motor plan every main loop pass
+// (worst passes so far ~2 ms); if none arrives for this long, core 1 cuts the motors itself.
+#define CORE1_PLAN_TIMEOUT_US 20000
+// core 0 stops feeding the watchdog if core 1's loop hasn't run for this long
+#define CORE1_HEARTBEAT_TIMEOUT_US 50000
+
 #define WATCH_DOG_TIMEOUT_MS 500 // changed to prevent 200 microsecond delay from having any chance of triggering watchdog
 
 //----------END MISC----------

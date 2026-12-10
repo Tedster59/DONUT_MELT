@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 static const char* const NAMES[PROF_COUNT] = {
-    "loop", "rx", "drive", "accel", "tc", "rssi", "head", "batt", "log", "telem", "curve", "dshot",
+    "loop", "rx", "drive", "accel", "tc", "rssi", "head", "batt", "log", "telem", "curve", "dshot", "core1",
 };
 
 typedef struct {
@@ -21,7 +21,8 @@ typedef struct {
 static volatile prof_stats_t stats[PROF_COUNT];
 static uint64_t last_print_us = 0;
 
-void profile_add(prof_section_t id, uint32_t us) {
+// in RAM: core 1 calls this on every loop pass (see donut_core1.c)
+void __not_in_flash_func(profile_add)(prof_section_t id, uint32_t us) {
     volatile prof_stats_t* s = &stats[id];
     if (us > s->print_max) s->print_max = us;
     s->print_sum += us;

@@ -6,6 +6,18 @@
 
 void motor_init_all(int dshot_speed, int motor1_pin, PIO motor1_pio, int motor2_pin, PIO motor2_pio, bot_state_t* user_bot_state);
 
+// DShot frame period. Core 1 schedules each frame from when the previous one was sent (not from
+// its target time): after a pause (flash write) catching up with back-to-back frames used to
+// restart the PIO mid-frame, and the ESCs could read the chopped frames as random throttles.
+#define DSHOT_FRAME_INTERVAL_US 200
+
+// Core 1 only: read both ESCs' answers to the previous frame, then send one frame to each.
+// Does nothing while the outputs are suspended.
+void motor_send_frames(uint16_t m1_throttle, uint16_t m2_throttle);
+
+// Core 0: both throttles at once (one plan for core 1 instead of two)
+void motor_set_throttles(uint16_t m1_throttle, uint16_t m2_throttle);
+
 void motor_motor1_set_throttle(uint16_t throttle);
 
 void motor_motor2_set_throttle(uint16_t throttle);

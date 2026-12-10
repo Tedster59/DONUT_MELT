@@ -86,7 +86,7 @@ def download(port, out_path, timeout_s=60):
 
 FAILSAFE_REASONS = {1: "link LQ/RSSI", 2: "RC timeout"}
 CUT_REASONS = {1: "failsafe", 2: "killswitch"}
-EVENT_KINDS = ("F", "f", "W", "L", "l", "K", "k", "G", "B")
+EVENT_KINDS = ("F", "f", "W", "L", "l", "K", "k", "G", "B", "X")
 BOOT_REASONS = {1: "power-on", 2: "BROWNOUT", 4: "SUPPLY GLITCH", 8: "RUN pin", 16: "WATCHDOG TIMEOUT",
                 32: "reboot after flashing (bootrom/picotool)"}
 RECORD_KINDS = "RAPDCMTUVSHJEIQ"
@@ -200,7 +200,7 @@ def summarize_battery(bt):
 
 
 PROF_NAMES = ["loop", "receiver", "drive", "accel", "traction", "rssi rpm", "heading", "battery",
-              "logger", "telemetry", "rpm curve", "dshot irq"]  # PROF_* order in donut_profile.h
+              "logger", "telemetry", "rpm curve", "dshot", "core 1"]  # PROF_* order in donut_profile.h
 
 
 def summarize_profile(path):
@@ -297,6 +297,9 @@ def describe_event(kind, row):
         return f"CUT (not live): {why} (CH5 {ch5}, rssi -{row['rssi']} dBm, lq {row['lq']}%)"
     if kind == "l":
         return f"live again after {row['fs_ms']} ms"
+    if kind == "X":
+        what = "WHILE DRIVING" if bits & 1 else "(motors were already stopped)"
+        return f"CORE 1 CUT the motors {what}: core 0 published nothing for {row['fs_ms']} ms"
     if kind == "K":
         return f"killswitch ON (CH5 {ch5}, read killed for {row['fs_ms']} ms first)"
     if kind == "k":
@@ -468,11 +471,11 @@ def plot(path):
     # failsafe start (red) / end (green), watchdog reboots (black), cuts (orange) / back live (blue),
     # killswitch (purple), filtered CH5 glitches (magenta, dotted), boot reason (gray)
     colors = {"F": "red", "f": "green", "W": "black", "L": "orange", "l": "blue", "K": "purple", "k": "purple",
-              "G": "magenta", "B": "gray"}
+              "G": "magenta", "B": "gray", "X": "red"}
     for t, kind, row in read_events(path):
         for ax in axes:
             ax.axvline(t, color=colors[kind], ls=":" if kind == "G" else "--", lw=1)
-        if kind in ("F", "L", "G"):
+        if kind in ("F", "L", "G", "X"):
             axes[0].annotate(describe_event(kind, row).split(" (")[0], (t, 1), xycoords=("data", "axes fraction"),
                              rotation=90, va="top", ha="right", fontsize=8, color=colors[kind])
     # time axis = the logged records only: the RAM log keeps the last ~28 s of a longer run, and the

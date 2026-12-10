@@ -41,6 +41,7 @@ add_executable(donut_melt
     src/donut_rpm_curve.c
     src/donut_traction.c
     src/donut_profile.c
+    src/donut_core1.c
     src/donut_battery.c
     src/donut_drive.c
     src/donut_telemetry.c
@@ -85,6 +86,8 @@ target_link_libraries(donut_melt
     hardware_uart
     hardware_flash
     hardware_watchdog
+    pico_multicore
+    pico_flash
     pico_time
 )
 

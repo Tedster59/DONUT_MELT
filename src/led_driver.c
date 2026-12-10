@@ -30,6 +30,11 @@ void led_set_and_update_state(uint8_t state) {
     gpio_put(LED_PIN2, led_state);
 }
 
+void __not_in_flash_func(led_put)(uint8_t state) {
+    gpio_put(LED_PIN, state);
+    gpio_put(LED_PIN2, state);
+}
+
 void led_time_blink(uint32_t millis) {
     uint32_t curr_time = to_ms_since_boot(get_absolute_time());
 
