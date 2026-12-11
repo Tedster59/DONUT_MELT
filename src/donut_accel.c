@@ -42,6 +42,7 @@ static inline double smooth_rpm(double raw_rpm) {
 
 #define ACCEL_SAMPLE_INTERVAL_US 1000
 #define ACCEL_READ_TIMEOUT_US 2000  // a read normally takes ~250 us
+#define ACCEL_RECOVER_AFTER_FAILS 20 // failed reads in a row (~40 ms): free the bus and reset the controller
 
 typedef struct {
     accelerometer_t* dev;
@@ -51,6 +52,8 @@ typedef struct {
     uint32_t start_us;
     double g[3];        // latest good reading, g, no offsets
     uint32_t errors;
+    uint32_t fail_run;  // failed reads in a row
+    uint32_t recoveries;
 } accel_bg_t;
 
 static accel_bg_t bg[2];
@@ -67,20 +70,38 @@ static void bg_drain(i2c_hw_t* hw) {
     (void)hw->clr_tx_abrt;
 }
 
+static void bg_set_target(accel_bg_t* s) {
+    // one device per controller, so the target address is set once (the SDK sets it per call)
+    s->hw->enable = 0;
+    s->hw->tar = s->dev->accelerometer_address;
+    s->hw->enable = 1;
+    bg_drain(s->hw);
+}
+
 static void bg_setup(accel_bg_t* s, accelerometer_t* dev) {
     s->dev = dev;
     s->hw = i2c_get_hw(dev->i2c_port);
     s->busy = false;
     s->aborting = false;
     s->errors = 0;
+    s->fail_run = 0;
+    s->recoveries = 0;
     for (int i = 0; i < 3; i++) {
         s->g[i] = dev->_curr_readings[i];
     }
-    // one device per controller, so the target address is set once (the SDK sets it per call)
-    s->hw->enable = 0;
-    s->hw->tar = dev->accelerometer_address;
-    s->hw->enable = 1;
-    bg_drain(s->hw);
+    bg_set_target(s);
+}
+
+// Every read has been failing: the sensor may be holding SDA low mid-byte (a connection bouncing
+// under impact, or a reset mid-read). Clock it free, then reset the controller, which also ends an
+// abort that can't finish on a stuck bus. ~150 us, at most every ACCEL_RECOVER_AFTER_FAILS reads.
+static void bg_recover(accel_bg_t* s) {
+    accelerometer_bus_recover(s->dev);
+    i2c_init(s->dev->i2c_port, 400 * 1000);
+    bg_set_target(s);
+    s->aborting = false;
+    s->fail_run = 0;
+    s->recoveries++;
 }
 
 static bool bg_start(accel_bg_t* s, uint32_t now) {
@@ -140,6 +161,9 @@ void accel_service_update(void) {
                 bg[i].busy = false;
                 if (r < 0) {
                     bg[i].errors++;
+                    bg[i].fail_run++;
+                } else {
+                    bg[i].fail_run = 0;
                 }
             }
         }
@@ -152,6 +176,11 @@ void accel_service_update(void) {
     if (!pair_in_flight && (int32_t)(now - next_start_us) >= 0) {
         next_start_us = now + ACCEL_SAMPLE_INTERVAL_US;
         pair_start_us = time_us_64();
+        for (int i = 0; i < 2; i++) {
+            if (bg[i].fail_run >= ACCEL_RECOVER_AFTER_FAILS) {
+                bg_recover(&bg[i]);
+            }
+        }
         bool started = bg_start(&bg[0], now);
         started = bg_start(&bg[1], now) || started;
         pair_in_flight = started;
@@ -162,9 +191,10 @@ uint32_t accel_sample_seq(void) {
     return sample_seq;
 }
 
-void accel_service_stats(uint32_t* errors_1, uint32_t* errors_2, uint32_t* age_us) {
+void accel_service_stats(uint32_t* errors_1, uint32_t* errors_2, uint32_t* recoveries, uint32_t* age_us) {
     if (errors_1) *errors_1 = bg[0].errors;
     if (errors_2) *errors_2 = bg[1].errors;
+    if (recoveries) *recoveries = bg[0].recoveries + bg[1].recoveries;
     if (age_us) *age_us = sample_us == 0 ? UINT32_MAX : (uint32_t)(time_us_64() - sample_us);
 }
 
@@ -172,9 +202,10 @@ void accel_service_stats(uint32_t* errors_1, uint32_t* errors_2, uint32_t* age_u
 
 void accel_service_update(void) {}
 uint32_t accel_sample_seq(void) { return 0; }
-void accel_service_stats(uint32_t* errors_1, uint32_t* errors_2, uint32_t* age_us) {
+void accel_service_stats(uint32_t* errors_1, uint32_t* errors_2, uint32_t* recoveries, uint32_t* age_us) {
     if (errors_1) *errors_1 = 0;
     if (errors_2) *errors_2 = 0;
+    if (recoveries) *recoveries = 0;
     if (age_us) *age_us = UINT32_MAX;
 }
 

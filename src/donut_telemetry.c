@@ -218,11 +218,11 @@ void telemetry_output_accel_rest_diagnostics(bool live) {
     double mean_vec = sqrt(mx * mx + my * my);
     double mean_mag = sum_mag / n;
     // rpm = sqrt(|dA| / 2 * 89445), as in accel_read_raw_rpm_2accel
-    uint32_t err1, err2, age;
-    accel_service_stats(&err1, &err2, &age);
-    printf("ACCEL REST | mean dA x %+.2f y %+.2f g -> offset %.2f g = %.0f rpm | std x %.2f y %.2f g | mean |dA| %.2f g = %.0f rpm | n %lu | i2c errors %lu/%lu, sample age %lu us\n",
+    uint32_t err1, err2, recoveries, age;
+    accel_service_stats(&err1, &err2, &recoveries, &age);
+    printf("ACCEL REST | mean dA x %+.2f y %+.2f g -> offset %.2f g = %.0f rpm | std x %.2f y %.2f g | mean |dA| %.2f g = %.0f rpm | n %lu | i2c errors %lu/%lu, bus recoveries %lu, sample age %lu us\n",
         mx, my, mean_vec, sqrt(mean_vec / 2 * 89445), sx, sy, mean_mag, sqrt(mean_mag / 2 * 89445), (unsigned long)n,
-        (unsigned long)err1, (unsigned long)err2, (unsigned long)age);
+        (unsigned long)err1, (unsigned long)err2, (unsigned long)recoveries, (unsigned long)age);
     window_start_us = 0;
 }
 

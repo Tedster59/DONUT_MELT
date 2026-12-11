@@ -95,6 +95,12 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
   worst per 100 ms; main loop worst pass 1.3–1.9 ms, `heading` the biggest at 0.8–0.9 ms (no longer
   delays the LED/translation). RSSI timing 92% within 100 µs, none beyond 300 µs (was 38% / 23%).
   Heading was bad (35% locked, LED slipping round ~1/s): see RSSI heading below.
+- I2C bus recovery (2026-12-11): after a reflash with the battery on, board 2's sensor 2 failed every
+  read (~500/s, rest offset −1.9 g from its stale reading) until a power cycle. The Pico had reset
+  mid-read, and the still-powered sensor held SDA low. Boot now clocks each bus free (up to 9 SCL
+  pulses + STOP) before setting it up, and the background service does the same plus a controller
+  reset after 20 failed reads in a row (ACCEL REST shows the count). Five reflashes: 0 errors. The
+  runtime recovery hasn't been triggered by a real fault yet.
 
 ## Boards
 

@@ -64,6 +64,12 @@ typedef struct {
 
 void accelerometer_init(accelerometer_t* user_accel_1, accelerometer_t* user_accel_2);
 
+// Frees a bus a sensor is holding: clocks SCL by hand until SDA is released (up to 9 clocks), then
+// sends a STOP, and gives the pins back to the I2C controller. ~120 us. Needed after the Pico resets
+// (reflash, watchdog) in the middle of a read: the sensor keeps its power, waits for the clocks of
+// the byte it was sending with SDA held low, and every transfer after that fails.
+void accelerometer_bus_recover(accelerometer_t* accel);
+
 double* accelerometer_get_all_axis(accelerometer_t* accel);
 
 double accelerometer_get_x(accelerometer_t* accel);

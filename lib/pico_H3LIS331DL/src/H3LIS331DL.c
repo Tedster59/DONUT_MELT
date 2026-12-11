@@ -13,10 +13,48 @@ void write_to_register(accelerometer_t* accel, uint8_t register_address, uint8_t
     i2c_write_timeout_us(accel->i2c_port, accel->accelerometer_address, buffer, 2, false, ACCEL_I2C_TIMEOUT_US);
 }
 
+// open drain by hand: low = drive 0, high = let the pull-up have it
+static void line_low(uint pin) {
+    gpio_set_dir(pin, GPIO_OUT);
+    busy_wait_us_32(5);
+}
+
+static void line_release(uint pin) {
+    gpio_set_dir(pin, GPIO_IN);
+    busy_wait_us_32(5);
+}
+
+void accelerometer_bus_recover(accelerometer_t* accel) {
+    uint sda = accel->i2c_sda;
+    uint scl = accel->i2c_scl;
+    gpio_init(sda); // SIO, input, output value 0
+    gpio_init(scl);
+    gpio_pull_up(sda);
+    gpio_pull_up(scl);
+    busy_wait_us_32(5);
+    // each clock lets the sensor shift out one more bit; once SDA is high the master's NACK
+    // (SDA released on the 9th clock) ends its read
+    for (int i = 0; i < 9 && !gpio_get(sda); i++) {
+        line_low(scl);
+        line_release(scl);
+    }
+    // STOP: SDA goes high while SCL is high
+    line_low(scl);
+    line_low(sda);
+    line_release(scl);
+    line_release(sda);
+    gpio_set_function(sda, GPIO_FUNC_I2C);
+    gpio_set_function(scl, GPIO_FUNC_I2C);
+}
+
 void setup_accelerometer(accelerometer_t* accel) {
     accel->_curr_readings[0] = 0;
     accel->_curr_readings[1] = 0;
     accel->_curr_readings[2] = 0;
+
+    // a reset in the middle of a read leaves the sensor holding SDA low (board 2 after a reflash:
+    // sensor 2 failed every read until a power cycle)
+    accelerometer_bus_recover(accel);
 
     i2c_init(accel->i2c_port, 400*1000);
 
