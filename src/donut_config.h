@@ -147,6 +147,11 @@ void donut_note_loop_blocked(void);
                                            // RSSI rpm, keeping the angle (both speeds get noisy on rough ground)
 #define RSSI_HEADING_RESEED_UPDATES 3      // ...only after this many updates in a row disagree (one RSSI rpm
                                            // can be a 3/4 or 4/3 alias; one update at that speed = 150 deg)
+#define RSSI_HEADING_SCALE_DIFF 0.02       // tracker rpm this far from the RSSI rpm...
+#define RSSI_HEADING_SCALE_UPDATES 10      // ...for this many updates in a row: set the accel scale from the
+                                           // RSSI and accel rpm averaged over them, keeping the angle and lock.
+                                           // A scale 2-9% off slips the heading round about once a second
+                                           // without ever re-seeding (board2_dualcore_spin.csv: 4% off)
 #define RSSI_HEADING_HOLD_US 2000000       // keep steering on the model this long after losing the lock
                                            // (heading_shadow2.csv: rough concrete, 28% locked, rejects come in bursts)
 #define RSSI_HEADING_LATENCY_US 0          // RSSI measurement to arrival delay, subtracted from timestamps

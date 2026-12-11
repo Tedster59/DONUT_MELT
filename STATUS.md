@@ -90,7 +90,11 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
   and collected on a later pass, a new pair every 1 ms; callers take the latest sample. Bench:
   `accel` section 1–3 µs average / ≤ 100 µs worst (was 540–580 µs per read), `z` gets 5001 samples
   in 5 s (1 kHz, was 2500), 0 I2C errors, sample age ~1 ms, rest reading unchanged.
-  **Not yet tested: a real spin.**
+- First real spin on dual-core (2026-12-10, board 2, ~2300 rpm, translation, `board2_dualcore_spin.csv`;
+  the log kept only the last 26 s): core 1 worst pass 136–172 µs, no core 1 cuts; `accel` 58–82 µs
+  worst per 100 ms; main loop worst pass 1.3–1.9 ms, `heading` the biggest at 0.8–0.9 ms (no longer
+  delays the LED/translation). RSSI timing 92% within 100 µs, none beyond 300 µs (was 38% / 23%).
+  Heading was bad (35% locked, LED slipping round ~1/s): see RSSI heading below.
 
 ## Boards
 
@@ -175,8 +179,18 @@ an arm during the save is ignored, boot reason logged correctly. Not yet driven 
 
 Goal: heading that doesn't drift. Any rpm-only method integrates its error (1% at 2000 rpm = a turn
 every 3 s; RSSI rpm alone is ~0.27%). The tracker locks to the phase of the RSSI pattern instead:
-speed from `accel_scale × corrected accel rpm`, RSSI phase corrects the angle (KP 0.5) and slowly the
+speed from `accel_scale × raw accel rpm`, RSSI phase corrects the angle (KP 0.5) and slowly the
 scale (KS 0.005), template fundamental pinned so the frame can't creep.
+- **Scale fix (2026-12-11, dual-core):** `board2_dualcore_spin.csv` locked only 35% with the heading
+  slipping round about once a second. The tracker scale sat at 0.957–0.98 (earlier runs 1.000) while
+  RSSI and accel rpm agreed: the user trimmed with left stick X during the run, which changes the
+  *corrected* accel rpm the tracker used, so its speed went a few % off. That's too small to re-seed
+  (10%) and slips ~30° per update, faster than KS learns. The tracker now uses the raw accel rpm, and
+  after 10 updates in a row more than 2% from the RSSI rpm it takes the scale from their averages,
+  keeping the angle and lock. Replay (`tools/rssi_heading_replay.py`): the new log with the right
+  scale locks 90%; with good starts no log changes; with a ±4.5% bad start 9 of 12 cases improve a
+  lot (e.g. 30% → 94%), 3 lose ~10 points (rough-ground and smeared-template cases).
+  **Not yet spun.**
 - Shadow run `heading_shadow.csv` (2000 rpm, translation): firmware then locked 68%, lost lock at
   translation speed dips. Changed to accel-driven speed.
 - `heading_shadow2.csv` (rough concrete, bouncing): only 28% locked, rejects in bursts. Added the
