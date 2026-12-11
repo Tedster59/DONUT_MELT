@@ -106,9 +106,9 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
 
 | Board | Accel offsets | Flashed with |
 |---|---|---|
-| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4) | measured with `z` | latest `rssi-heading` (`BOARD_ID 1`, `BOT_3LB`) |
+| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4) | measured with `z` | `dual-core` at `1838569` (`BOARD_ID 1`, `BOT_3LB`), flashed 2026-12-11: link ~990 Hz, LQ 100%, 0 I2C errors |
 | 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` core 1 build (`BOARD_ID 2`, `BOT_3LB`); harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
-| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | latest `rssi-heading` (`BOARD_ID 3`, `BOT_1LB`). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
+| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `1838569` (`BOARD_ID 3`, `BOT_1LB`), flashed 2026-12-11: link ~990 Hz, LQ 100%, 0 I2C errors. Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
 `BOARD_ID` in `donut_3lb_config.h` selects the offsets and `BOT` the bot's own settings: **set both
