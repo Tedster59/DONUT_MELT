@@ -84,7 +84,13 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
   Translation wheels up (`board2_core1_translation.csv`): the motors swing in opposite phase
   (corr −0.92, ±450 rpm) at the rotation rate the drive believes (5–6 Hz from accel noise). Wheels
   up, traction control sits at its 5% minimum cap (96% limiting: wheels turn, bot doesn't), which
-  also limits the translation swing; expected on the bench. **Not yet tested: a real spin.**
+  also limits the translation swing; expected on the bench.
+- Step 3 (2026-12-09): background accelerometer reads. Each sensor has its own hardware I2C
+  controller; a read (register + 6 bytes, 7 FIFO entries) is queued into both controllers at once
+  and collected on a later pass, a new pair every 1 ms; callers take the latest sample. Bench:
+  `accel` section 1–3 µs average / ≤ 100 µs worst (was 540–580 µs per read), `z` gets 5001 samples
+  in 5 s (1 kHz, was 2500), 0 I2C errors, sample age ~1 ms, rest reading unchanged.
+  **Not yet tested: a real spin.**
 
 ## Boards
 

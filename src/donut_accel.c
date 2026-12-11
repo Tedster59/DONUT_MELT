@@ -27,6 +27,159 @@ static inline double smooth_rpm(double raw_rpm) {
     return rpm_sum / rpm_count;
 }
 
+// ---------- background reads (3lb) ----------
+//
+// Each accelerometer has its own hardware I2C controller (i2c0, i2c1). Reading one the blocking way
+// (register address, repeated start, 6 data bytes: ~270 us at 400 kHz) held the main loop for
+// ~560 us per pair, and the drive and traction control each read when they wanted a value. Now a
+// read is queued straight into each controller's command FIFO (7 entries; the FIFO holds 16), both
+// controllers run their transaction by themselves in parallel, and a later main loop pass collects
+// the 6 bytes from the receive FIFO. A new pair is started every ACCEL_SAMPLE_INTERVAL_US (the
+// sensors output at 1 kHz with block data update on); callers take the latest complete pair.
+// A sensor that doesn't answer (NACK, timeout, stuck bus) keeps its last good reading, as before.
+
+#ifdef DONUT_3LB_CONFIG
+
+#define ACCEL_SAMPLE_INTERVAL_US 1000
+#define ACCEL_READ_TIMEOUT_US 2000  // a read normally takes ~250 us
+
+typedef struct {
+    accelerometer_t* dev;
+    i2c_hw_t* hw;
+    bool busy;          // a read is in flight
+    bool aborting;      // a timed-out read is being aborted
+    uint32_t start_us;
+    double g[3];        // latest good reading, g, no offsets
+    uint32_t errors;
+} accel_bg_t;
+
+static accel_bg_t bg[2];
+static bool pair_in_flight = false;
+static uint32_t next_start_us = 0;
+static uint64_t pair_start_us = 0;
+static uint64_t sample_us = 0;     // when the latest complete pair was started
+static uint32_t sample_seq = 0;    // counts complete pairs
+
+static void bg_drain(i2c_hw_t* hw) {
+    while (hw->rxflr) {
+        (void)hw->data_cmd;
+    }
+    (void)hw->clr_tx_abrt;
+}
+
+static void bg_setup(accel_bg_t* s, accelerometer_t* dev) {
+    s->dev = dev;
+    s->hw = i2c_get_hw(dev->i2c_port);
+    s->busy = false;
+    s->aborting = false;
+    s->errors = 0;
+    for (int i = 0; i < 3; i++) {
+        s->g[i] = dev->_curr_readings[i];
+    }
+    // one device per controller, so the target address is set once (the SDK sets it per call)
+    s->hw->enable = 0;
+    s->hw->tar = dev->accelerometer_address;
+    s->hw->enable = 1;
+    bg_drain(s->hw);
+}
+
+static bool bg_start(accel_bg_t* s, uint32_t now) {
+    i2c_hw_t* hw = s->hw;
+    if (s->aborting) {
+        if (hw->enable & I2C_IC_ENABLE_ABORT_BITS) {
+            return false; // the controller is still aborting the last read
+        }
+        s->aborting = false;
+    }
+    bg_drain(hw);
+    hw->data_cmd = (1u << 7) | LSB_X_REGISTER_ADDRESS; // first data register, auto-increment
+    for (int i = 0; i < 6; i++) {
+        hw->data_cmd = I2C_IC_DATA_CMD_CMD_BITS
+            | (i == 0 ? I2C_IC_DATA_CMD_RESTART_BITS : 0)
+            | (i == 5 ? I2C_IC_DATA_CMD_STOP_BITS : 0);
+    }
+    s->busy = true;
+    s->start_us = now;
+    return true;
+}
+
+// 1 = new reading, -1 = failed, 0 = still running
+static int bg_poll(accel_bg_t* s, uint32_t now) {
+    i2c_hw_t* hw = s->hw;
+    if (hw->raw_intr_stat & I2C_IC_RAW_INTR_STAT_TX_ABRT_BITS) {
+        bg_drain(hw); // NACK or arbitration loss: the controller already gave up
+        return -1;
+    }
+    if (hw->rxflr >= 6) {
+        uint8_t b[6];
+        for (int i = 0; i < 6; i++) {
+            b[i] = (uint8_t)hw->data_cmd;
+        }
+        for (int i = 0; i < 3; i++) {
+            // little endian, 12-bit left-justified (as in accelerometer_get_all_axis)
+            int16_t raw = (int16_t)(uint16_t)(b[2*i] | (b[2*i + 1] << 8)) >> 4;
+            s->g[i] = raw * ACCEL_SENSITIVITY / 1000.0;
+            s->dev->_curr_readings[i] = s->g[i];
+        }
+        return 1;
+    }
+    if (now - s->start_us > ACCEL_READ_TIMEOUT_US) {
+        hw->enable |= I2C_IC_ENABLE_ABORT_BITS; // stop condition + flush; checked before the next start
+        s->aborting = true;
+        return -1;
+    }
+    return 0;
+}
+
+void accel_service_update(void) {
+    uint32_t now = time_us_32();
+    for (int i = 0; i < 2; i++) {
+        if (bg[i].busy) {
+            int r = bg_poll(&bg[i], now);
+            if (r != 0) {
+                bg[i].busy = false;
+                if (r < 0) {
+                    bg[i].errors++;
+                }
+            }
+        }
+    }
+    if (pair_in_flight && !bg[0].busy && !bg[1].busy) {
+        pair_in_flight = false;
+        sample_us = pair_start_us;
+        sample_seq++;
+    }
+    if (!pair_in_flight && (int32_t)(now - next_start_us) >= 0) {
+        next_start_us = now + ACCEL_SAMPLE_INTERVAL_US;
+        pair_start_us = time_us_64();
+        bool started = bg_start(&bg[0], now);
+        started = bg_start(&bg[1], now) || started;
+        pair_in_flight = started;
+    }
+}
+
+uint32_t accel_sample_seq(void) {
+    return sample_seq;
+}
+
+void accel_service_stats(uint32_t* errors_1, uint32_t* errors_2, uint32_t* age_us) {
+    if (errors_1) *errors_1 = bg[0].errors;
+    if (errors_2) *errors_2 = bg[1].errors;
+    if (age_us) *age_us = sample_us == 0 ? UINT32_MAX : (uint32_t)(time_us_64() - sample_us);
+}
+
+#else
+
+void accel_service_update(void) {}
+uint32_t accel_sample_seq(void) { return 0; }
+void accel_service_stats(uint32_t* errors_1, uint32_t* errors_2, uint32_t* age_us) {
+    if (errors_1) *errors_1 = 0;
+    if (errors_2) *errors_2 = 0;
+    if (age_us) *age_us = UINT32_MAX;
+}
+
+#endif
+
 void accel_init(accelerometer_t* user_accel_1, accelerometer_t* user_accel_2, bot_state_t* user_bot_state) {
     accelerometer_init(user_accel_1, user_accel_2);
 
@@ -34,6 +187,16 @@ void accel_init(accelerometer_t* user_accel_1, accelerometer_t* user_accel_2, bo
     accel_2 = user_accel_2;
 
     _user_bot_state = user_bot_state;
+
+    #ifdef DONUT_3LB_CONFIG
+        // one blocking read so there's a real sample from the start, then background reads
+        accelerometer_get_all_axis(accel_1);
+        accelerometer_get_all_axis(accel_2);
+        bg_setup(&bg[0], accel_1);
+        bg_setup(&bg[1], accel_2);
+        sample_us = time_us_64();
+        accel_service_update();
+    #endif
 }
 
 // gets rpm
@@ -110,11 +273,12 @@ float vec_magnitude(Vector2D v) {
 }
 
 // Accelerometer 1 minus accelerometer 2 in the X/Y plane (g), with the ACCEL_x_OFFSETs applied:
-// the vector the rpm is computed from (rpm = sqrt(|delta| / 2 * 89445)). Reads both over I2C.
+// the vector the rpm is computed from (rpm = sqrt(|delta| / 2 * 89445)). Latest background sample.
 Vector2D accel_read_delta_g(void) {
     #ifdef DONUT_3LB_CONFIG
-        double* Accel1RawData = accelerometer_get_all_axis(accel_1);
-        double* Accel2RawData = accelerometer_get_all_axis(accel_2);
+        accel_service_update();
+        const double* Accel1RawData = bg[0].g;
+        const double* Accel2RawData = bg[1].g;
         Vector2D a1 = { Accel1RawData[0] - ACCEL_1_X_OFFSET, Accel1RawData[1] - ACCEL_1_Y_OFFSET };
         Vector2D a2 = { Accel2RawData[0] - ACCEL_2_X_OFFSET, Accel2RawData[1] - ACCEL_2_Y_OFFSET };
         return vec_subtract(a1, a2);
@@ -124,7 +288,6 @@ Vector2D accel_read_delta_g(void) {
 }
 
 #define OFFSET_MEASURE_US 5000000
-#define OFFSET_MEASURE_INTERVAL_US 2000 // 500 Hz; the sensors update at 1 kHz
 
 // Averages both sensors' raw X/Y/Z for 5 s and prints the offset #defines for donut_3lb_config.h.
 // Blocks the main loop (watchdog fed): only call while the bot isn't live. The board must be flat
@@ -136,17 +299,16 @@ void accel_measure_offsets(void) {
         uint32_t n = 0;
         printf("ACCEL measuring offsets for %d s: keep the board flat and still...\n", OFFSET_MEASURE_US / 1000000);
         uint64_t start = time_us_64();
-        uint64_t next = start;
+        uint32_t last_seq = accel_sample_seq();
         while (time_us_64() - start < OFFSET_MEASURE_US) {
             watchdog_update();
-            if (time_us_64() < next) {
+            accel_service_update(); // every new background sample (1 kHz)
+            if (accel_sample_seq() == last_seq) {
                 continue;
             }
-            next += OFFSET_MEASURE_INTERVAL_US;
-            double* a1 = accelerometer_get_all_axis(accel_1);
-            for (int i = 0; i < 3; i++) sum[0][i] += a1[i];
-            double* a2 = accelerometer_get_all_axis(accel_2);
-            for (int i = 0; i < 3; i++) sum[1][i] += a2[i];
+            last_seq = accel_sample_seq();
+            for (int i = 0; i < 3; i++) sum[0][i] += bg[0].g[i];
+            for (int i = 0; i < 3; i++) sum[1][i] += bg[1].g[i];
             n++;
         }
         double m[2][3];
@@ -168,15 +330,14 @@ void accel_measure_offsets(void) {
     #endif
 }
 
-// Raw (unsmoothed, uncorrected) RPM from the two accelerometers. Reads both over I2C (~0.6 ms),
-// and doesn't touch the drive's smoothing window or bot_state, so traction control can call it at
-// its own rate without changing the heading timing.
+// Raw (unsmoothed, uncorrected) RPM from the two accelerometers' latest background sample (no
+// waiting), and doesn't touch the drive's smoothing window or bot_state, so traction control can
+// call it at its own rate without changing the heading timing.
 double accel_read_raw_rpm_2accel(void) {
     #ifdef DONUT_3LB_CONFIG
-        PROF_START(PROF_ACCEL);
-        double* Accel1RawData = accelerometer_get_all_axis(accel_1);
-        double* Accel2RawData = accelerometer_get_all_axis(accel_2);
-        PROF_STOP(PROF_ACCEL);
+        accel_service_update();
+        const double* Accel1RawData = bg[0].g;
+        const double* Accel2RawData = bg[1].g;
 
         Vector2D Accel1Data, Accel2Data, Accel1Position, Accel2Position;
 

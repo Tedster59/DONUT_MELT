@@ -16,6 +16,14 @@ double get_fake_rpm(double right_x_percent, double accel_offset_cm);
 
 double get_rpm_2accel(double right_x_percent, double accel_offset_cm);
 
+// 3lb: background accelerometer reads (see donut_accel.c). Call every main loop pass: collects a
+// finished read and starts the next pair every millisecond, without waiting on the I2C bus.
+void accel_service_update(void);
+// counts complete samples of both sensors (changes when a new one is in)
+uint32_t accel_sample_seq(void);
+// failed reads per sensor since boot, and how old the latest sample is (UINT32_MAX = none)
+void accel_service_stats(uint32_t* errors_1, uint32_t* errors_2, uint32_t* age_us);
+
 // 3lb: raw two-accelerometer rpm with no smoothing, correction or bot_state side effects
 double accel_read_raw_rpm_2accel(void);
 

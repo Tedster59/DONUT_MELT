@@ -20,7 +20,7 @@ typedef enum {
     PROF_LOOP,       // one whole main loop pass
     PROF_RECEIVER,   // receiver_update: CRSF parsing and callbacks
     PROF_DRIVE,      // when_failsafe_on / when_failsafe_off: drive and melty timing
-    PROF_ACCEL,      // one read of both accelerometers (inside DRIVE / TRACTION)
+    PROF_ACCEL,      // accel_service_update: collect/start background reads (was a blocking read of both)
     PROF_TRACTION,   // traction_limit_throttle (inside DRIVE)
     PROF_RSSI_RPM,   // rssi_rpm_update
     PROF_HEADING,    // rssi_heading_update

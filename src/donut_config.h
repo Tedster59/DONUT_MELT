@@ -225,7 +225,7 @@ void donut_note_loop_blocked(void);
                                     // (3000 ran far ahead of the bot: spinup_one.csv launch burnout)
 #define TC_FILTER_TAU_US 15000      // low pass on both wheel and accel rpm (matched delays); 5 ms let
                                     // 10 ms wheel chatter through, which the cap can't follow anyway
-#define TC_ACCEL_INTERVAL_US 2000   // accelerometer read rate for traction control (each read ~0.6ms)
+#define TC_ACCEL_INTERVAL_US 2000   // traction control accelerometer rate (takes the latest 1 kHz background sample)
 #define TC_MAX_ERPM_AGE_US 5000     // ESC eRPM older than this = no telemetry, stop limiting
 #define TC_CUT_GAIN 20.0            // cap drop per second per unit of slip over target
 #define TC_KP 0.5                   // extra immediate cap drop per unit of slip over target

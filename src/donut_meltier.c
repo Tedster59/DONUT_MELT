@@ -359,6 +359,12 @@ int main() {
 
     while(1){
         PROF_START(PROF_LOOP);
+        #ifdef DONUT_3LB_CONFIG
+            // collect / start background accelerometer reads before the drive wants a value
+            PROF_START(PROF_ACCEL);
+            accel_service_update();
+            PROF_STOP(PROF_ACCEL);
+        #endif
         PROF_START(PROF_DRIVE);
         if (!donut_is_live()){
             when_failsafe_on();
