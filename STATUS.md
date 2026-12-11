@@ -172,12 +172,20 @@ an arm during the save is ignored, boot reason logged correctly. Not yet driven 
 
 ## Traction control
 
-- Calibration `TC_MOTOR_RPM_PER_BOT_RPM = 2.50 * 52.3 / TC_WHEEL_DIAMETER_MM` (ratio at throttle cut,
-  third_spin.csv; heading_shadow.csv suggests 2.517). Geometry alone gives 2.32 — unexplained.
+- Calibration (2026-12-11): ratio = `TC_CONTACT_RADIUS_MM / (TC_WHEEL_DIAMETER_MM / 2)` = 69.5 / 25.75
+  = **2.70** for the fresh wheels (51.5 mm), from two board 2 runs (10th percentile 2.700 / 2.704).
+  The old 2.50 (worn 52.3 mm set, third_spin.csv) = contact at ~65 mm; geometry says 60.7 mm. New
+  wheels ride on their outer edge (where the user sees the wear), so the ratio sinks toward ~2.5 as a
+  set wears in: follow dump_log.py's suggestion and lower `TC_CONTACT_RADIUS_MM`.
+  With 2.50 on the fresh wheels, zero slip read +8–11%, so a 10% target turned traction control into
+  a speed governor: `board2_heading_fix_spin.csv`, stick 77–80%, limiting the whole run, cap sank
+  0.46 → 0.24 and the bot 2800 → 2000 rpm; raising the slider let the cap jump and the bot surged
+  (44 A peak, pack 23.0 → 20.4 V, back to 23.5 V at light load). **New ratio not yet spun.**
 - Slip vs spin-up (spinup_two/three.csv): 15% target took 6.1 s to 2000 rpm; traction control off
   (60–100% slip) ~2.9 s but out of control. More slip = more acceleration on that floor. The target
-  is now on the **S1 slider (CH12)**: bottom 10% → top 100%, shown as Curr on switch C middle
-  (30.0 = 30%). User confirmed the slider changes spin-up behaviour. Best target still to be found.
+  is now on the **S1 slider (CH12)**: bottom 5% → top 35% (was 10–100%), shown as Curr on switch C
+  middle (30.0 = 30%). User confirmed the slider changes spin-up behaviour. Best target still to be
+  found. (The 15%/30% results above were with the 2.50 ratio: ~5–10 points less real slip.)
 - Wheels are ~23-sided polygons (mold STL tessellation, ±0.25 mm); new molds planned. Sand to true or
   recast, then update `TC_WHEEL_DIAMETER_MM`.
 

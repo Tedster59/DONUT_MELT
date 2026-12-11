@@ -195,12 +195,16 @@ void donut_note_loop_blocked(void);
 // Motor rpm (eRPM / MOTOR_POLE_PAIRS) per bot rpm when the wheels aren't slipping. 0 = not
 // calibrated: everything is measured and logged, but the throttle is never limited. Calibrate
 // from a log of a few gentle steady spins: dump_log.py --plot prints a suggested value.
-// 2.50 from third_spin.csv: the ratio at throttle cut, where the wheels push least (2.61 steady at
-// 61% throttle = ~4.5% slip). Too high a value hides real slip, so err low.
-// It scales with 1 / wheel diameter: re-measure the wheels as the urethane wears and update
-// TC_WHEEL_DIAMETER_MM (1 mm less diameter = 1.9% higher ratio). Geometry alone (60.7 mm contact
-// radius / 26.15 mm wheel radius) gives 2.32; the measured 2.50 means the wheels effectively roll
-// ~5 mm further out than their centre line, or on a smaller radius than the calipers measure.
+// Ratio = contact radius (bot centre to where the tread touches the floor) / wheel radius.
+// Too high a value hides real slip; too low reads slip that isn't there, and a slip target below that
+// false slip makes traction control a speed governor: it keeps lowering the cap at any stick
+// (board2_heading_fix_spin.csv: 2.50 set, 10% target, stick 77%, bot sank 2800 -> 2000 rpm).
+// The contact point moves with wear, more than the diameter does:
+//   worn set (third_spin.csv, 52.3 mm): 2.50 = contact at ~65 mm (2.61 steady at 61% = ~4.5% slip)
+//   fresh set (board2_*_spin.csv, 51.5 mm, Dec 2026): 2.70 (10th percentile of two runs) = contact at
+//     ~69.5 mm, ~9 mm outside the tread centre line (60.7 mm): new wheels ride on their outer edge,
+//     which is where they wear. Expect the ratio to sink toward ~2.5 as a set wears in;
+//     dump_log.py prints a suggested value after every run.
 #if defined(BOT) && BOT == BOT_1LB
     // 1lb bot: geometry only, not yet checked against a log. 45 mm wheels, 15 mm wide, inner faces
     // 70.5 mm apart = 85.5 mm between tread centres = 42.75 mm contact radius / 22.5 mm wheel radius
@@ -209,20 +213,22 @@ void donut_note_loop_blocked(void);
     #define TC_WHEEL_DIAMETER_MM 45.0
     #define TC_MOTOR_RPM_PER_BOT_RPM (1.90 * 45.0 / TC_WHEEL_DIAMETER_MM)
 #else
-    #define TC_WHEEL_DIAMETER_MM 52.3
-    #define TC_MOTOR_RPM_PER_BOT_RPM (2.50 * 52.3 / TC_WHEEL_DIAMETER_MM)
+    #define TC_WHEEL_DIAMETER_MM 51.5
+    #define TC_CONTACT_RADIUS_MM 69.5     // fresh wheels; ~65 once worn in (see above)
+    #define TC_MOTOR_RPM_PER_BOT_RPM (TC_CONTACT_RADIUS_MM / (TC_WHEEL_DIAMETER_MM / 2.0))
 #endif
 
 #define TC_TARGET_SLIP 0.30         // wheels allowed this much faster than the bot (0.30 = 30%). 0.15 was in
                                     // control but took 6.1 s to 2000 rpm; off (60-100% slip) hit 2000 in ~2.9 s
                                     // but went out of control (spinup_two/three.csv). Sweeping for the trade-off.
+                                    // (Those were measured with the 2.50 ratio on worn wheels.)
 // The S1 slider (CH12) sets the slip target live instead of TC_TARGET_SLIP: slider bottom =
 // TC_SLIP_KNOB_MIN, top = TC_SLIP_KNOB_MAX. Shown on the switch C middle page in the Curr field
 // (30.0 = 30%, replacing the killswitch flag there) and logged ('S' records, tc_target column).
 // Comment out to use the fixed TC_TARGET_SLIP.
 #define TC_SLIP_KNOB
-#define TC_SLIP_KNOB_MIN 0.10
-#define TC_SLIP_KNOB_MAX 1.00
+#define TC_SLIP_KNOB_MIN 0.05               // was 0.10-1.00: the top two thirds were far past what the
+#define TC_SLIP_KNOB_MAX 0.35               // wheels grip at, so the useful part was a sliver at the bottom
 
 #define TC_MIN_REF_RPM 300         // slip is measured against at least this rpm (no divide by ~0)
 #define TC_ACCEL_TRUST_RPM 500      // accelerometer rpm below this is ignored (offset error / noise)
