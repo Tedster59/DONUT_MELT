@@ -8,7 +8,7 @@
 // The accelerometer RPM is not linearly accurate across the speed range, so the corrected RPM is
 //   corrected = raw_rpm * clamp(curve(raw_rpm) * trim, RPM_CORRECTION_MIN, RPM_CORRECTION_MAX)
 // where curve() linearly interpolates between up to RPM_CURVE_MAX_POINTS saved (raw rpm, factor)
-// points (flat beyond the first/last point, 1.0 when empty) and trim is the live left-stick-X
+// points (flat beyond the first/last point, RPM_CURVE_DEFAULT_FACTOR when empty) and trim is the live left-stick-X
 // adjustment.
 //
 // Tuning: spin at a steady speed, trim with left stick X until the heading holds, then press the
@@ -23,7 +23,7 @@
 // unless the speed is steady enough to measure.
 // Points are written to flash once the killswitch has been on for RPM_CURVE_PERSIST_DELAY_MS, and
 // reloaded at boot. Holding CH10 for RPM_CURVE_CLEAR_HOLD_MS while killed clears the curve
-// (back to the default: no points, trim 1.0, i.e. factor 1.0).
+// (back to the default: no points, trim 1.0, i.e. RPM_CURVE_DEFAULT_FACTOR).
 
 void rpm_curve_init(void);
 

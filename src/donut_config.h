@@ -175,6 +175,10 @@ void donut_note_loop_blocked(void);
 //----------RPM CORRECTION CURVE SETTINGS (3lb)----------
 
 // corrected rpm = accel rpm * clamp(curve(accel rpm) * trim). See donut_rpm_curve.h for tuning steps.
+// accel rpm correction used while no curve point is saved (CH10): boards without a measured value use 1
+#ifndef RPM_CURVE_DEFAULT_FACTOR
+    #define RPM_CURVE_DEFAULT_FACTOR 1.0
+#endif
 #define RPM_CORRECTION_MIN 0.5
 #define RPM_CORRECTION_MAX 1.5
 #define RPM_TRIM_RATE_PER_SEC 0.25          // left stick X trim speed at FULL stick; scales down with deflection (was 0.15)

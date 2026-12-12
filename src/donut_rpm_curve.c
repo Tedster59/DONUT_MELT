@@ -51,10 +51,10 @@ static uint32_t record_checksum(const curve_record_t* r) {
     return h;
 }
 
-// linear interpolation between points, flat beyond the ends, 1.0 with no points
+// linear interpolation between points, flat beyond the ends, the board's default with no points
 static double curve_at(double rpm) {
     if (count == 0) {
-        return 1.0;
+        return RPM_CURVE_DEFAULT_FACTOR;
     }
     if (rpm <= points[0].rpm) {
         return points[0].factor;

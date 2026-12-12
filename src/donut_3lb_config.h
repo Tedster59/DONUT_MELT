@@ -76,6 +76,9 @@
     #define ACCEL_1_Y_OFFSET -1.06
     #define ACCEL_2_X_OFFSET -2.02
     #define ACCEL_2_Y_OFFSET -0.96
+    // RSSI rpm / raw accel rpm at the same moment: flat at 0.981-0.990 from 600 to 3000 rpm (256
+    // estimates, board3_match_failsafe.csv, 2026-12-12)
+    #define RPM_CURVE_DEFAULT_FACTOR 0.985
 #elif BOARD_ID == 4
     // measured with 'z' on 2026-11-20, lying flat as in the bot (was 1x -2.73, 1y -2.61,
     // 2x -2.73, 2y -2.61: 0.65 g = ~170 rpm left at rest)
