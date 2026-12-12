@@ -21,6 +21,11 @@
 // outweighs all of the evidence so far (RSSI_HEADING_BELIEF_CAP). It used to follow any 3 good matches
 // in a row, which gave the 180 degree jumps in board2_1lb_match.csv.
 //
+// The pattern also looks different from place to place in the arena, so it can fit better at another
+// angle while the bot only translates. A jump is therefore only allowed shortly after a hit (a sudden
+// speed change); otherwise the heading stays with the accelerometers and the pattern is relearned
+// (board2_1lb_match2.csv). Only a mismatch that outlasts RSSI_HEADING_AWAY_UPDATES still moves it.
+//
 // "Forward" = the pattern frame plus an offset per spin direction. The right stick X moves that
 // offset (same feel as the rpm-based trim). The first time it locks in a direction the offset is
 // set so the heading doesn't jump from where the rpm-based timing had it.

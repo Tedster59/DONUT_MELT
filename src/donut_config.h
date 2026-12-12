@@ -164,7 +164,13 @@ void donut_note_loop_blocked(void);
 #define RSSI_HEADING_KS 0.005              // accel-to-true-rpm scale correction per update (error / update period)
 #define RSSI_HEADING_TEMPLATE_TAU_US 1000000 // how slowly the learned pattern adapts
 #define RSSI_HEADING_Q_MIN 0.5f            // only learn the pattern from windows that fit it this well
-#define RSSI_HEADING_MAX_ERR_DEG 60        // further off than this: jump there once it's clear, don't turn gradually
+#define RSSI_HEADING_MAX_ERR_DEG 40        // further off than this is a jump: only after a hit, or once it has lasted
+#define RSSI_HEADING_HIT_SPAN_US 20000     // a hit: the raw accel rpm changes within 1-2 of these...
+#define RSSI_HEADING_HIT_RPM 60            // ...by more than this
+#define RSSI_HEADING_HIT_FRACTION 0.03     // ...plus this share of the rpm
+#define RSSI_HEADING_HIT_US 600000         // jumps are allowed this long after one; otherwise only when
+#define RSSI_HEADING_AWAY_UPDATES 30       // another angle has been clearly likelier this many updates in a row
+#define RSSI_HEADING_STAY_TAU_US 250000    // how fast the pattern is relearned while staying
 #define RSSI_HEADING_MATCH_GAIN 0.2f       // averaging of how well windows fit the angle steered by (~0.25 s)
 #define RSSI_HEADING_MATCH_GOOD 0.5f       // at least this and no rival angle: good update
 #define RSSI_HEADING_MATCH_BAD 0.3f        // less than this: bad update

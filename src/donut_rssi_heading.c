@@ -68,6 +68,8 @@ static bool offset_valid[2] = { false, false };
 
 static uint16_t good_run = 0;    // updates in a row with a good match and no rival shift
 static uint64_t last_locked_us = 0; // last update that ended LOCKED (0 = not since the last restart)
+static uint16_t away_run = 0;    // updates in a row with another angle clearly likelier than the one steered by
+static uint64_t last_hit_us = 0; // the last sudden speed change
 static uint16_t bad_run = 0;     // updates in a row with a bad match
 static uint8_t rpm_diff_run = 0; // consecutive estimates with the RSSI rpm > RSSI_HEADING_MAX_RPM_DIFF away
 static uint64_t last_update_us = 0;
@@ -132,6 +134,7 @@ double rssi_heading_rpm(void) {
 
 static void go_idle(void) {
     state = RSSI_HEADING_IDLE;
+    away_run = 0;
     good_run = 0;
     bad_run = 0;
     rpm_diff_run = 0;
@@ -145,6 +148,23 @@ static void go_idle(void) {
 
 static double model_phase(uint64_t now) {
     return ph_n == 0 ? 0 : ph_hist[(ph_n - 1) % PHASE_HIST] + freq_hz * (double)(now - fast_last_us) / 1000000.0;
+}
+
+// A hit, or a wheel catching on the floor, changes the speed much faster than the motors can.
+static void look_for_hit(uint64_t now) {
+    static double before = 0, middle = 0; // fast_rpm one to two and zero to one RSSI_HEADING_HIT_SPAN_US ago
+    static uint64_t middle_us = 0;
+    if (now - middle_us > 4 * RSSI_HEADING_HIT_SPAN_US) { // wasn't spinning
+        before = middle = fast_rpm;
+        middle_us = now;
+    } else if (now - middle_us >= RSSI_HEADING_HIT_SPAN_US) {
+        before = middle;
+        middle = fast_rpm;
+        middle_us = now;
+    }
+    if (fabs(fast_rpm - before) > RSSI_HEADING_HIT_RPM + RSSI_HEADING_HIT_FRACTION * before) {
+        last_hit_us = now;
+    }
 }
 
 static void read_fast_rpm(uint64_t now) {
@@ -176,6 +196,7 @@ static void read_fast_rpm(uint64_t now) {
     raw_rpm = raw;
     fast_last_us = now;
     fast_rpm += (double)dt / (RSSI_HEADING_ACCEL_TAU_US + (double)dt) * (raw - fast_rpm);
+    look_for_hit(now);
     // undo the low pass's delay
     freq_hz = fmax(accel_scale * (fast_rpm + fast_slope * RSSI_HEADING_ACCEL_TAU_US / 1000000.0) / 60.0, 0);
 }
@@ -429,6 +450,19 @@ static int argmax(const float* v) {
     return best;
 }
 
+// the likeliest shift within RSSI_HEADING_MAX_ERR_DEG of the one steered by
+static int nearby(void) {
+    int centre = (int)(shift * BINS + 0.5), reach = RSSI_HEADING_MAX_ERR_DEG * BINS / 360;
+    int best = centre % BINS;
+    for (int d = -reach; d <= reach; d++) {
+        int k = (centre + d + BINS) % BINS;
+        if (belief[k] > belief[best]) {
+            best = k;
+        }
+    }
+    return best;
+}
+
 // the likeliest shift more than 45 deg away from this one
 static float rival(int bin) {
     float r = -1e9f;
@@ -497,13 +531,24 @@ static void finish_window(void) {
         belief[k] = fmaxf(belief[k] - top, -RSSI_HEADING_BELIEF_CAP);
     }
 
+    bool trusted = state == RSSI_HEADING_LOCKED || holding(time_us_64());
     bool clear = rival(best) < -RSSI_HEADING_CLEAR_LEAD;
+    // Without a hit the bot can't have turned far from where the accelerometers put it. When another angle
+    // fits better anyway, the bot has driven to where the signal's pattern looks different
+    // (board2_1lb_match2.csv: 110 deg off at 35.5 s and back at 36.4 s, coasting smoothly all along):
+    // stay, and learn how it looks here. Only if that doesn't settle it, the angle was wrong.
+    bool away = fabs(wrap(peak(belief, best) - shift)) > RSSI_HEADING_MAX_ERR_DEG / 360.0;
+    away_run = away && clear ? away_run + 1 : 0;
+    bool stay = trusted && away && time_us_64() - last_hit_us > RSSI_HEADING_HIT_US &&
+                away_run < RSSI_HEADING_AWAY_UPDATES;
+    if (stay) {
+        best = nearby();
+    }
     double likeliest = peak(belief, best);
     double move = wrap(likeliest - shift);
     int alone = argmax(score);                      // where this window on its own would put it
     double err = -wrap(peak(score, alone) - shift); // turns the model is behind that (for the log)
-    bool trusted = state == RSSI_HEADING_LOCKED || holding(time_us_64());
-    if (fabs(move) <= RSSI_HEADING_MAX_ERR_DEG / 360.0) {
+    if (stay || fabs(move) <= RSSI_HEADING_MAX_ERR_DEG / 360.0) {
         shift = frac(shift + RSSI_HEADING_KP * move);
         // a steadily moving shift means the speed is off by move / UPDATE_S turns/s: fold that into the
         // accel scale (slowly, so accel noise isn't learned)
@@ -521,8 +566,9 @@ static void finish_window(void) {
 
     // learn the pattern: fold in the window turned into the template's frame. The first ones count
     // equally, then it adapts slowly.
-    if (clear && fit >= RSSI_HEADING_Q_MIN) {
-        float alpha = fmaxf((float)(RSSI_HEADING_UPDATE_US / (double)RSSI_HEADING_TEMPLATE_TAU_US), 1.0f / (t->n + 1));
+    if (stay || (clear && fit >= RSSI_HEADING_Q_MIN)) {
+        double tau_us = stay ? RSSI_HEADING_STAY_TAU_US : RSSI_HEADING_TEMPLATE_TAU_US;
+        float alpha = fmaxf((float)(RSSI_HEADING_UPDATE_US / tau_us), 1.0f / (t->n + 1));
         for (int h = 0; h < H; h++) {
             float r = TWO_PI_F * (float)frac((h + 1) * likeliest);
             t->re[h] += alpha * (z_re[h] * cosf(r) - z_im[h] * sinf(r) - t->re[h]);
