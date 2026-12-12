@@ -43,6 +43,7 @@ typedef struct __attribute__((packed)) {
                         // 'G' CH5 glitch filtered by the killswitch debounce, 'B' why the board last booted,
                         // 'X' core 1 cut the motors: core 0 stopped publishing (reasons 1 = was driving,
                         // value_us = how old the last plan was)
+                        // 'Y' drive state changed (reasons = DRIVE_STATE_*, ch5 and value_us unused)
     uint8_t reasons;    // F: FAILSAFE_REASON_* bits   L: LOG_CUT_* bits   G: LOG_GLITCH_* (which way it read)
     uint8_t lq;         // last link stats link quality %
     uint8_t rssi;       // last link stats RSSI (-dBm)
@@ -62,6 +63,7 @@ typedef struct __attribute__((packed)) {
 } log_event_v2_t; // what v2 firmware saved, so dump_saved_log can still read it
 
 #define LOG_MAX_EVENTS 64
+#define LOG_MAX_EVENTS_DRIVE_STATE 40 // no more 'Y' events past this, so they can't crowd out a failsafe
 #define LOG_EVENTS_OFFSET (LOGGER_FLASH_OFFSET + FLASH_PAGE_SIZE) // rest of the header sector
 
 #define LOG_RECORD_SIZE sizeof(log_record_t)
@@ -97,6 +99,7 @@ static uint32_t event_count = 0;
 static uint32_t events_dropped = 0;
 static bool prev_failsafed = true;     // the bot boots failsafed, which isn't an event
 static bool prev_live = false;
+static uint8_t prev_drive_state = 0;   // 0 = not live
 static uint64_t not_live_since_us = 0;
 static uint64_t failsafe_start_us = 0;
 static bool boot_after_watchdog = false;
@@ -363,7 +366,7 @@ static void dump_saved_log(void) {
         watchdog_update();
     }
     // events (see log_event_t): F/f failsafe start/end, W watchdog reboot, L/l live lost/regained,
-    // K/k killswitch on/off, G killswitch glitch filtered. fs_reasons = the event's reason bits,
+    // K/k killswitch on/off, G killswitch glitch filtered, Y drive state. fs_reasons = the event's reason bits,
     // fs_ms = its value_us in ms, ch5 = raw killswitch channel (blank for v2 logs)
     for (uint32_t i = 0; i < n_events; i++) {
         log_event_t e;
@@ -375,7 +378,7 @@ static void dump_saved_log(void) {
             e = (log_event_t){ .t_us = old.t_us, .kind = old.kind, .reasons = old.reasons, .lq = old.lq,
                                .rssi = old.rssi, .value_us = old.value_us, .ch5 = UINT16_MAX };
         }
-        if (e.kind == 0 || strchr("FfWLlKkGBX", e.kind) == NULL) {
+        if (e.kind == 0 || strchr("FfWLlKkGBXY", e.kind) == NULL) {
             continue;
         }
         printf("%c,%lu,%u,%u,,,,,,,,,%u,%.1f,", e.kind, (unsigned long)e.t_us, e.rssi, e.lq, e.reasons,
@@ -469,6 +472,7 @@ void logger_update(bot_state_t* bot_state, bool live, bool killed) {
             push_event(now, 'l', 0, len > UINT32_MAX ? UINT32_MAX : (uint32_t)len, ch5);
         }
         prev_live = live;
+        prev_drive_state = 0;
     }
 
     if (live) {
@@ -503,6 +507,13 @@ void logger_update(bot_state_t* bot_state, bool live, bool killed) {
             recording = true;
         }
         killed_since_us = 0;
+
+        if (drive_state() != prev_drive_state) {
+            prev_drive_state = drive_state();
+            if (event_count < LOG_MAX_EVENTS_DRIVE_STATE) {
+                push_event(now, 'Y', prev_drive_state, 0, receiver_get_channel(SWITCH_E));
+            }
+        }
 
         if (now - last_status_us >= LOGGER_STATUS_INTERVAL_US) {
             last_status_us = now;

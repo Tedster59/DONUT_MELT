@@ -11,6 +11,13 @@ uint8_t donut_is_killswitch_active();
 
 uint8_t donut_get_curr_drive_mode();
 
+// the tank button (TANK_BUTTON_CHANNEL, debounced) is held: tank mode with no throttle caps, whatever
+// the drive mode switch says
+bool donut_is_tank_button_held(void);
+
+// the drive mode switch alone, ignoring the tank button
+bool donut_is_tank_switch_on(void);
+
 uint8_t donut_should_spin_clockwise();
 
 // Call after anything that blocked the main loop (flash writes, the USB dump, 'z'): the receiver
@@ -204,7 +211,7 @@ void donut_note_loop_blocked(void);
 #define TRACTION_CONTROL
 #define TC_ENABLED_AT_BOOT true
 // A momentary button that toggles traction control on/off for back-to-back comparisons. Off now
-// that it works: CH9 is the tank boost button instead (TANK_UNLIMITED_CHANNEL).
+// that it works: CH9 is the tank button instead (TANK_BUTTON_CHANNEL).
 // #define TC_TOGGLE_CHANNEL MOMENTARY_CH9
 
 // Motor rpm (eRPM / MOTOR_POLE_PAIRS) per bot rpm when the wheels aren't slipping. 0 = not

@@ -1,6 +1,7 @@
 #include "donut_config.h"
 #include "donut_profile.h"
 #include "donut_core1.h"
+#include "donut_drive.h"
 
 static bot_state_t bot_state = {
     #ifdef LIE_ABOUT_INPUT
@@ -54,6 +55,14 @@ static accelerometer_t accel_2 = {
 
     uint8_t donut_get_curr_drive_mode() {
         return DRIVE_MODE_MELTY;
+    }
+
+    bool donut_is_tank_button_held(void) {
+        return false;
+    }
+
+    bool donut_is_tank_switch_on(void) {
+        return false;
     }
 
     uint8_t donut_should_spin_clockwise() {
@@ -112,11 +121,37 @@ static accelerometer_t accel_2 = {
         return killswitch_active;
     }
 
+    // Debounced like the killswitch, so one bad RC frame can't interrupt a spin-up (or drop out of
+    // tank mode). Released whenever the bot is failsafed.
+    static bool tank_button_held = false;
+
+    static void tank_button_update() {
+        #ifdef TANK_BUTTON_CHANNEL
+            static uint64_t agreed_us = 0; // when the raw reading last matched tank_button_held
+            uint64_t now = time_us_64();
+            bool raw = receiver_get_channel(TANK_BUTTON_CHANNEL) > RECEIVER_MIDDLEST_CHANNEL_VALUE + 400;
+            if (bot_state.is_failsafed) {
+                tank_button_held = false;
+                agreed_us = now;
+            } else if (raw == tank_button_held) {
+                agreed_us = now;
+            } else if (now - agreed_us >= (uint64_t)TANK_BUTTON_DEBOUNCE_MS * 1000) {
+                tank_button_held = raw;
+                agreed_us = now;
+            }
+        #endif
+    }
+
+    bool donut_is_tank_button_held(void) {
+        return tank_button_held;
+    }
+
+    bool donut_is_tank_switch_on(void) {
+        return receiver_is_channel_near_value(SWITCH_C, RECEIVER_HIGHEST_CHANNEL_VALUE, 50);
+    }
+
     uint8_t donut_get_curr_drive_mode() {
-        if (receiver_is_channel_near_value(SWITCH_C, RECEIVER_HIGHEST_CHANNEL_VALUE, 50)) {
-            return DRIVE_MODE_TANK;
-        }
-        return DRIVE_MODE_MELTY;
+        return donut_is_tank_button_held() || donut_is_tank_switch_on() ? DRIVE_MODE_TANK : DRIVE_MODE_MELTY;
     }
 
     // Transmitter switch F (CH6): up = clockwise, down = anticlockwise (checked on both bots
@@ -248,6 +283,7 @@ void when_failsafe_on() {
     bot_state.drive_rpm = 0;
     bot_state.accel_rpm_corrected = 0;
     traction_reset();
+    drive_tank_button_reset();
     // (the rpm correction is no longer reset here: the trim survives kills, saved points survive
     // power cycles, and holding CH10 for 3 s while killed clears back to the default)
 
@@ -310,6 +346,7 @@ void always() {
         receiver_update();
         PROF_STOP(PROF_RECEIVER);
         killswitch_update();
+        tank_button_update();
         input_lockout_update();
         PROF_START(PROF_RSSI_RPM);
         rssi_rpm_update();

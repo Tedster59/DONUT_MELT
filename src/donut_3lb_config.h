@@ -126,9 +126,20 @@
 #define TANK_DRIVE_MAX_THROTTLE 0.125
 #define TANK_DRIVE_TURNING_MAX_THROTTLE 0.04
 
-// Holding the CH9 button lifts both tank caps to full throttle (same stick curve), e.g. for
-// throwing the bot around on the wheels' gyro effect. Released (or unassigned) = normal caps.
-#define TANK_UNLIMITED_CHANNEL MOMENTARY_CH9
+// Holding the CH9 button forces tank mode, wherever the drive mode switch is, with both caps lifted
+// to full throttle (same stick curve): for getting out of a pin or throwing the bot around on the
+// wheels' gyro effect. Released (or unassigned) = the switch decides, with the normal caps. Releasing
+// it with the switch on melty and the throttle up spins up again straight away.
+#define TANK_BUTTON_CHANNEL MOMENTARY_CH9
+#define TANK_BUTTON_DEBOUNCE_MS 30
+// Pressed in melty, the motors coast until the accelerometer rpm has stayed under this for
+// TANK_BUTTON_SLOW_READS reads in a row, so tank commands can't brake or reverse the wheels at speed.
+// Then tank holds until release, however fast it turns. It can't be much lower: standing still reads
+// 250-460 rpm, up to ~590 after hits (board 2 and 3 match logs, 2026-12-12). If a damaged
+// accelerometer reads high all the time, the switch still gives tank mode without this check.
+#define TANK_BUTTON_MAX_RPM 700
+#define TANK_BUTTON_SLOW_READS 8 // fills the rpm smoothing window (RPM_WINDOW_SIZE), 16 ms in total
+#define TANK_BUTTON_READ_US 2000
 
 // Battery warning (donut_battery.h): voltage from the ESCs' extended DShot telemetry.
 // Warning only (transmitter sensor + log), never limits the bot. The voltage is smoothed over a

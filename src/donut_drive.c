@@ -18,6 +18,54 @@ uint8_t drive_is_throttle_zero() {
     return 1;
 }
 
+// the tank button has taken over: stays true until it's released, so turning fast in tank mode
+// doesn't cut the motors again
+static bool tank_button_engaged = false;
+static uint8_t tank_button_slow_reads = 0;
+
+void drive_tank_button_reset(void) {
+    tank_button_engaged = false;
+    tank_button_slow_reads = 0;
+}
+
+// true while the tank button is held but the bot is still spinning too fast for tank mode: the
+// motors have to coast
+static bool tank_button_must_coast(bot_state_t* bot_state, double (*get_rpm)(double, double)) {
+    #ifdef TANK_BUTTON_CHANNEL
+        if (!donut_is_tank_button_held()) {
+            drive_tank_button_reset();
+            return false;
+        }
+        if (donut_is_tank_switch_on()) {
+            tank_button_engaged = true; // already in tank mode: the button only lifts the caps
+        }
+        if (tank_button_engaged) {
+            return false;
+        }
+        static uint64_t last_read_us = 0;
+        if (time_us_64() - last_read_us >= TANK_BUTTON_READ_US) {
+            last_read_us = time_us_64();
+            // 0 = no heading control, which would scale the rpm by the right stick
+            if (get_rpm(0, bot_state->accel_offset_cm) < TANK_BUTTON_MAX_RPM) {
+                tank_button_slow_reads++;
+            } else {
+                tank_button_slow_reads = 0;
+            }
+            tank_button_engaged = tank_button_slow_reads >= TANK_BUTTON_SLOW_READS;
+        }
+        return !tank_button_engaged;
+    #else
+        return false;
+    #endif
+}
+
+uint8_t drive_state(void) {
+    if (donut_is_tank_button_held()) {
+        return tank_button_engaged ? DRIVE_STATE_BUTTON_TANK : DRIVE_STATE_BUTTON_COAST;
+    }
+    return donut_get_curr_drive_mode() == DRIVE_MODE_TANK ? DRIVE_STATE_TANK : DRIVE_STATE_MELTY;
+}
+
 uint8_t is_close_enough(double num1, double num2, double tolerance) {
     return fabs(num1 - num2) <= tolerance;
 }
@@ -225,6 +273,22 @@ void drive_update_bot_state(bot_state_t* bot_state, pc_state_t* throttle_pc_stat
     // get_rpm/get_rpm_2accel itself, called once per rotation from handle_spin
     // (and every IDLE_RPM_REFRESH_US while idling in melty mode, below)
 
+    if (donut_get_curr_drive_mode() == DRIVE_MODE_TANK) {
+        // the next melty loop reads a fresh rpm instead of carrying on from the last spin's
+        bot_state->this_rotations_start_time_us = ROTATION_NOT_STARTED;
+    }
+
+    // (checked before the zero throttle test so it also runs with the sticks centred)
+    if (tank_button_must_coast(bot_state, get_rpm)) {
+        led_repeat_blink(5);
+        throttle_pc_state->curr_target = 0;
+        throttle_pc_state->curr_value = 0;
+        traction_reset();
+        handle_idle(bot_state, left_y_percent, right_y_percent, right_x_percent);
+        last_loop = time_us_64();
+        return;
+    }
+
     if(drive_is_throttle_zero()) {
         if (donut_get_curr_drive_mode() == DRIVE_MODE_MELTY) {
             led_repeat_blink(4);
@@ -275,16 +339,16 @@ void drive_update_bot_state(bot_state_t* bot_state, pc_state_t* throttle_pc_stat
     
     if (donut_get_curr_drive_mode() == DRIVE_MODE_TANK) {
         traction_reset();
+        // back in melty, the THROTTLE_PC_P ramp (if it's in use) starts from zero again
+        throttle_pc_state->curr_target = 0;
+        throttle_pc_state->curr_value = 0;
         led_repeat_blink(3);
         double tank_max = TANK_DRIVE_MAX_THROTTLE;
         double turning_max = TANK_DRIVE_TURNING_MAX_THROTTLE;
-        #ifdef TANK_UNLIMITED_CHANNEL
-            // CH9 button held: no tank caps (only read here, i.e. while live with real channel data)
-            if (receiver_get_channel(TANK_UNLIMITED_CHANNEL) > RECEIVER_MIDDLEST_CHANNEL_VALUE + 400) {
-                tank_max = 1.0;
-                turning_max = 1.0;
-            }
-        #endif
+        if (donut_is_tank_button_held()) { // no caps
+            tank_max = 1.0;
+            turning_max = 1.0;
+        }
         handle_one_stick_tank(
             bot_state,
             rescalePercentThrottle(right_y_percent, tank_max, true),

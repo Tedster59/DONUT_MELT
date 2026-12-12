@@ -104,10 +104,11 @@ def download(port, out_path, timeout_s=60):
 
 FAILSAFE_REASONS = {1: "link LQ/RSSI", 2: "RC timeout"}
 CUT_REASONS = {1: "failsafe", 2: "killswitch"}
-EVENT_KINDS = ("F", "f", "W", "L", "l", "K", "k", "G", "B", "X")
+EVENT_KINDS = ("F", "f", "W", "L", "l", "K", "k", "G", "B", "X", "Y")
 BOOT_REASONS = {1: "power-on", 2: "BROWNOUT", 4: "SUPPLY GLITCH", 8: "RUN pin", 16: "WATCHDOG TIMEOUT",
                 32: "reboot after flashing (bootrom/picotool)"}
 RECORD_KINDS = "RAPDCMTUVSHJEIQN"
+DRIVE_STATES = {1: "melty", 2: "tank (switch)", 3: "tank button held, coasting until slow enough", 4: "tank button, driving"}
 HD_STATES = {0: "idle", 1: "acquiring", 2: "locked", 3: "holding"}
 TC_STATES = {0: "off", 1: "uncalibrated", 2: "no ESC telemetry", 3: "watching", 4: "limiting"}
 
@@ -325,6 +326,8 @@ def describe_event(kind, row):
     if kind == "X":
         what = "WHILE DRIVING" if bits & 1 else "(motors were already stopped)"
         return f"CORE 1 CUT the motors {what}: core 0 published nothing for {row['fs_ms']} ms"
+    if kind == "Y":
+        return f"drive mode: {DRIVE_STATES.get(bits, bits)}"
     if kind == "K":
         return f"killswitch ON (CH5 {ch5}, read killed for {row['fs_ms']} ms first)"
     if kind == "k":
@@ -496,7 +499,7 @@ def plot(path):
     # failsafe start (red) / end (green), watchdog reboots (black), cuts (orange) / back live (blue),
     # killswitch (purple), filtered CH5 glitches (magenta, dotted), boot reason (gray)
     colors = {"F": "red", "f": "green", "W": "black", "L": "orange", "l": "blue", "K": "purple", "k": "purple",
-              "G": "magenta", "B": "gray", "X": "red"}
+              "G": "magenta", "B": "gray", "X": "red", "Y": "teal"}
     for t, kind, row in read_events(path):
         for ax in axes:
             ax.axvline(t, color=colors[kind], ls=":" if kind == "G" else "--", lw=1)
