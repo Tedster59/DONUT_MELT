@@ -159,6 +159,14 @@ void init_bot_systems() {
 static uint64_t loop_blocked_us = 0;        // when the last blocking operation ended (0 = none since boot)
 static uint64_t rx_healthy_since_us = 0;    // start of the current stretch of healthy receiver input
 static bool killed_seen_after_lockout = true;
+// when the bot was last failsafed (0 = not since boot). The debounced killswitch still has its value
+// from before the link was lost, so after a failsafe the bot stays down until the switch has been read
+// for real: board3_match_failsafe.csv went live for 50 ms with the switch on killed.
+static uint64_t last_failsafed_us = 0;
+
+static bool killswitch_stale_after_failsafe(void) {
+    return last_failsafed_us != 0 && time_us_64() - last_failsafed_us < (uint64_t)FAILSAFE_REARM_HOLD_MS * 1000;
+}
 
 void donut_note_loop_blocked(void) {
     loop_blocked_us = time_us_64();
@@ -186,6 +194,9 @@ static bool input_lockout_active(void) {
 // motor outputs once a flash write is over
 static void input_lockout_update(void) {
     uint64_t now = time_us_64();
+    if (bot_state.is_failsafed) {
+        last_failsafed_us = now;
+    }
     bool healthy = !bot_state.is_failsafed && receiver_rc_frame_age_us() < INPUT_LOCKOUT_MAX_FRAME_AGE_US;
     if (!healthy) {
         rx_healthy_since_us = 0;
@@ -217,7 +228,7 @@ static void input_lockout_update(void) {
 // true when the drive code is allowed to run the motors
 static bool donut_is_live() {
     return !(bot_state.is_failsafed || bot_state.require_zero_throttle || donut_is_killswitch_active() ||
-             motor_esc_arm_hold_active() || input_lockout_active());
+             motor_esc_arm_hold_active() || input_lockout_active() || killswitch_stale_after_failsafe());
 }
 
 // a just connected or just powered on bot starts here, this is also where failsafed bots go

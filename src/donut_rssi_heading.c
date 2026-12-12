@@ -37,6 +37,8 @@ static bool offset_valid[2] = { false, false };
 static uint16_t good_run = 0;    // consecutive accepted updates
 static uint64_t last_locked_us = 0; // last update that ended LOCKED (0 = not since the last restart)
 static uint16_t bad_run = 0;     // consecutive rejected updates
+static uint8_t jump_run = 0;     // consecutive good matches > RSSI_HEADING_MAX_ERR_DEG off that agree on the error
+static double jump_err = 0;      // phase error of the last of them, turns
 static uint8_t rpm_diff_run = 0; // consecutive updates with the RSSI rpm > RSSI_HEADING_MAX_RPM_DIFF away
 static uint8_t scale_run = 0;    // consecutive updates with the RSSI rpm > RSSI_HEADING_SCALE_DIFF away
 static double scale_sum_rssi = 0; // RSSI and accel rpm summed over those updates
@@ -101,6 +103,7 @@ static void go_idle(void) {
     state = RSSI_HEADING_IDLE;
     good_run = 0;
     bad_run = 0;
+    jump_run = 0;
     rpm_diff_run = 0;
     scale_run = 0;
     last_locked_us = 0; // the angle is gone: no holding
@@ -352,9 +355,28 @@ static void finish_window(void) {
         }
         good_run++;
         bad_run = 0;
+        jump_run = 0;
     } else {
         bad_run++;
         good_run = 0;
+        // A good match far from the model, several times at the same error: the model slipped round (a
+        // hit, a speed error) and the pattern has the real angle, so move the model onto it. The
+        // template and heading offset still hold. With no trusted angle (starting up) the model's
+        // phase is arbitrary: take the first good match, the lock still has to be earned.
+        if (quality < RSSI_HEADING_JUMP_Q) {
+            jump_run = 0;
+        } else {
+            double change = frac(err - jump_err + 0.5) - 0.5;
+            bool agrees = jump_run > 0 && fabs(change) < RSSI_HEADING_JUMP_SPREAD_DEG / 360.0;
+            jump_run = agrees ? jump_run + 1 : 1;
+            jump_err = err;
+            bool angle_trusted = state == RSSI_HEADING_LOCKED || holding(time_us_64());
+            if (jump_run >= (angle_trusted ? RSSI_HEADING_JUMP_UPDATES : 1)) {
+                phase_ref = frac(phase_ref + err);
+                jump_run = 0;
+                bad_run = 0;
+            }
+        }
     }
 
     if (state == RSSI_HEADING_ACQUIRING && good_run >= RSSI_HEADING_LOCK_UPDATES) {

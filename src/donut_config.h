@@ -85,6 +85,10 @@ void donut_note_loop_blocked(void);
 // Filtered glitches are logged as G events.
 #define KILLSWITCH_DEBOUNCE_MS 50
 
+// After a failsafe clears, stay stopped this long so the killswitch is read again (and debounced)
+// before the bot can go live
+#define FAILSAFE_REARM_HOLD_MS (2 * KILLSWITCH_DEBOUNCE_MS)
+
 //----------END REICEVER SETTINGS----------
 
 
@@ -104,7 +108,8 @@ void donut_note_loop_blocked(void);
 #define RSSI_RPM_NUM_HARMONICS 4           // power at f, 2f, 3f, 4f is summed per candidate (3lb RSSI: 3rd harmonic is the strongest)
 #define RSSI_RPM_MIN_CONFIDENCE 0.20f      // minimum confidence for get_rpm_rssi to trust the estimate
                                            // (first_spin.csv replay: 99.6% locked while powered, 0 false locks)
-#define RSSI_RPM_MAX_SUBHARMONIC_RATIO 0.8f // reject a peak whose f/2 or f/3 has >= this fraction of its power: it's a harmonic
+#define RSSI_RPM_MAX_SUBHARMONIC_RATIO 0.3f // reject a peak when the power only f/2 or f/3 would add is >= this fraction
+                                           // of its own: it's a harmonic of a slower rotation
 #define RSSI_RPM_MAX_AGE_US 200000         // older than this and get_rpm_rssi falls back to accel
 // get_rpm_rssi shifts the estimate from the middle of its window to now using the accel speed
 // trend, and only drives on it while the speed is changing slower than this and the result is
@@ -141,6 +146,10 @@ void donut_note_loop_blocked(void);
 #define RSSI_HEADING_TEMPLATE_TAU_US 2000000 // how slowly the learned pattern adapts
 #define RSSI_HEADING_Q_MIN 0.5f            // match quality below this: skip the update
 #define RSSI_HEADING_MAX_ERR_DEG 60        // phase error above this: skip the update (no real rotation jumps that far)
+#define RSSI_HEADING_JUMP_Q 0.7f           // an error above MAX_ERR with a match at least this good is the model being
+#define RSSI_HEADING_JUMP_UPDATES 3        // wrong, not noise: after this many in a row within JUMP_SPREAD of each other,
+#define RSSI_HEADING_JUMP_SPREAD_DEG 30    // jump to the pattern (at once while there is no trusted angle). Without it
+                                           // the heading sat half a turn off for 2 s (board3_match_failsafe.csv, 148.4 s)
 #define RSSI_HEADING_LOCK_UPDATES 10       // accepted updates in a row to lock (0.5 s)
 #define RSSI_HEADING_LOSE_UPDATES 10       // rejected updates in a row to lose the lock
 #define RSSI_HEADING_MAX_RPM_DIFF 0.10     // tracker rpm this far from the RSSI rpm: re-seed the speed from the

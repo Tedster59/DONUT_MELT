@@ -28,7 +28,7 @@ static float tone_norm;                        // scales power so a signal entir
 typedef enum {
     SCAN_IDLE,         // waiting for the next RSSI_RPM_UPDATE_INTERVAL_US tick
     SCAN_BAND,         // evaluating band_power[scan_k]
-    SCAN_SUB_HALF,     // harmonic-sum power at half the best frequency
+    SCAN_SUB_HALF,     // power a rotation at half the best frequency would add
     SCAN_SUB_THIRD,    // ... and at a third of it
 } scan_phase_t;
 
@@ -39,7 +39,7 @@ static int scan_best;
 static float scan_lo_hz;
 static float scan_step_hz;
 static float scan_energy;
-static float scan_sub_power;    // max harmonic-sum power at best/2 and best/3
+static float scan_sub_power;    // larger of the two subharmonic_power() values (best/2, best/3)
 
 static uint64_t last_update_us = 0;
 static uint64_t last_valid_us = 0;
@@ -206,6 +206,23 @@ static void publish(uint32_t rpm, float confidence) {
     _user_bot_state->rssi_rpm_confidence = confidence;
 }
 
+// Power only a rotation at f/div would explain: the first harmonics of f/div that are not also
+// harmonics of f (f/2, 3f/2 or f/3, 2f/3, 4f/3). Summing all harmonics of f/div instead counts
+// f and 2f themselves, so a pattern with most of its power in the fundamental (the 1lb bot, 75-83%)
+// scored ~0.9 at f/2 however right f was: board3_match_failsafe.csv had no valid estimate for 6 s
+// of clean spinning at 0.5-0.6 confidence.
+static float subharmonic_power(float f_hz, int div) {
+    float total = 0;
+    for (int m = 1; m <= 4; m++) {
+        float fm = f_hz * m / div;
+        if (m % div == 0 || fm >= 0.49f * SAMPLE_RATE_HZ) {
+            continue;
+        }
+        total += goertzel_power(work, RSSI_RPM_BUF_SIZE, 2.0f * (float)M_PI * fm / SAMPLE_RATE_HZ);
+    }
+    return total;
+}
+
 // captures the current RSSI window into work[] and sets up the band scan.
 // Returns false (after publishing "no estimate") when there is nothing to scan.
 static bool start_scan(uint64_t now) {
@@ -296,8 +313,8 @@ static void finish_scan(void) {
     // Lock checks:
     // - a peak pinned to the band edge most likely means the real peak is outside the band
     //   (accel seed is off by more than RSSI_RPM_SEARCH_FRACTION)
-    // - if half or a third of the peak frequency explains the RSSI about as well, the peak is a
-    //   harmonic of a slower real rotation (seen when the seed was stale during a coast-down)
+    // - if there is real power at the frequencies only half or a third of the peak would produce,
+    //   the peak is a harmonic of a slower rotation (seen when the seed was stale during a coast-down)
     bool is_harmonic = scan_sub_power >= RSSI_RPM_MAX_SUBHARMONIC_RATIO * band_power[best];
     if (!peak_on_edge && !is_harmonic && confidence >= RSSI_RPM_MIN_CONFIDENCE) {
         uint64_t t = scan_start_us;
@@ -335,12 +352,12 @@ void rssi_rpm_update(void) {
             return;
 
         case SCAN_SUB_HALF:
-            scan_sub_power = harmonic_power(scan_freq(scan_best) / 2.0f);
+            scan_sub_power = subharmonic_power(scan_freq(scan_best), 2);
             scan_phase = SCAN_SUB_THIRD;
             return;
 
         case SCAN_SUB_THIRD:
-            scan_sub_power = fmaxf(scan_sub_power, harmonic_power(scan_freq(scan_best) / 3.0f));
+            scan_sub_power = fmaxf(scan_sub_power, subharmonic_power(scan_freq(scan_best), 3));
             finish_scan();
             scan_phase = SCAN_IDLE;
             return;
