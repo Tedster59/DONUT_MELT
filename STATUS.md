@@ -47,7 +47,7 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Boards 1 and 2 are flashed with `dual-core` at `3860471`, board 3 at `4c7ed39` (2026-12-12, see Boards).
+Boards 1 and 2 are flashed with `dual-core` at `3860471`, board 3 at `abc62b1` (2026-12-12, see Boards).
 
 ## Dual core (dual-core branch)
 
@@ -115,7 +115,7 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
   3 agreeing good matches now move the model onto the pattern (1 while the angle is unknown).
 - **Re-arm:** the bot went live for 50 ms after the failsafe with the switch on killed (the debounced
   state was from before it). Now held off for 100 ms.
-- **Tracker speed (not yet flashed or driven):** it used `bot_state->rpm`, an average over 8 rotations that runs
+- **Tracker speed (flashed on board 3 at `abc62b1`, not yet driven):** it used `bot_state->rpm`, an average over 8 rotations that runs
   ~0.16 s late, and an RSSI rpm moved 0.26 s forward with the speed trend. In a hard spin-up both were
   5-7% off. It now reads the accelerometers itself (15 ms low pass) and learns the scale from RSSI rpm /
   accel rpm at the same moment. An acceleration term in the phase model made no difference: left out.
@@ -123,7 +123,9 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
   ~50% / 17%, now ~76% / 16%; second spin-up 0% on the bot, ~37% with `4c7ed39`, ~96% now. Wrong heading is mostly
   after the big hit and above 3400 rpm. Single replays vary by +-15 points with the update timing.
 - **Accel curve not set on board 3:** the match ran at a factor of 1.00-1.01. RSSI rpm / raw accel rpm is
-  flat at ~0.985 from 600 to 3000 rpm (256 samples).
+  flat at ~0.985 from 600 to 3000 rpm (256 samples), now board 3's `RPM_CURVE_DEFAULT_FACTOR`. **Its flash
+  still holds one saved point (4151 rpm, factor 1.0000) that overrides it: clear it once** (bot killed,
+  transmitter on, hold CH10 for 3 s).
 - **Boards 1 and 2 don't have this yet.** Replay the 3lb logs first (on the other computer):
   `python tools/c_replay/replay.py <log>.csv --against 13335b5`.
 
@@ -133,7 +135,7 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
 |---|---|---|
 | 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` at `3860471` (`BOARD_ID 1`, `BOT_3LB`, learnt traction ratio), flashed 2026-12-12: 0 I2C errors, ratio at its 2.70 start, receiver talking but radio link not rechecked (LQ 0%) |
 | 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` at `3860471` (`BOARD_ID 2`, `BOT_3LB`, learnt traction ratio), flashed 2026-12-12: link ~990 Hz, LQ 100%, 0 I2C errors, ratio at its 2.70 start; harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
-| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `4c7ed39` (`BOARD_ID 3`, `BOT_1LB`, heading + re-arm fixes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, radio link not rechecked, not yet driven. Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
+| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `abc62b1` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, radio link not rechecked, not yet driven. Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
 `BOARD_ID` in `donut_3lb_config.h` selects the offsets and `BOT` the bot's own settings: **set both
