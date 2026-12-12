@@ -28,6 +28,20 @@ def find_pico_port():
     sys.exit(f"Several Pico ports found ({', '.join(picos)}); pass one explicitly.")
 
 
+def serial_lines(ser):
+    """Lines from the port, b"" when nothing came for the port's timeout. Takes everything waiting at
+    once: ser.readline() reads byte by byte and couldn't keep up, and the USB connection then dropped
+    partway through the dump every time (board2_match_hammersaw.csv)."""
+    buf = b""
+    while True:
+        data = ser.read(max(1, ser.in_waiting))
+        if not data:
+            yield b""
+            continue
+        *lines, buf = (buf + data).split(b"\n")
+        yield from lines
+
+
 def download(port, out_path, timeout_s=60):
     import serial  # pyserial
 
@@ -39,8 +53,9 @@ def download(port, out_path, timeout_s=60):
         garbled = 0     # lines with bytes lost in the USB transfer
         started = False
         deadline = time.time() + timeout_s
+        incoming = serial_lines(ser)
         while time.time() < deadline:
-            raw = ser.readline()
+            raw = next(incoming)
             if not raw:
                 continue
             line = raw.decode(errors="replace").strip()

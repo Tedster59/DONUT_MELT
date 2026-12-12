@@ -126,6 +126,14 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
   flat at ~0.985 from 600 to 3000 rpm (256 samples), now board 3's `RPM_CURVE_DEFAULT_FACTOR`. **Its flash
   still holds one saved point (4151 rpm, factor 1.0000) that overrides it: clear it once** (bot killed,
   transmitter on, hold CH10 for 3 s).
+- **3lb match, board 2 at `3860471` (`board2_match_hammersaw.csv`, last 29 s of 71 s):** a hammersaw locked
+  motor 1 solid at ~61.1 s; it drew 7-12 A stalled until the kill at 71.2 s (ESCs max 44 C). **Motor to be replaced.** No
+  failsafe, LQ >= 96%, lowest 21.6 V at ~2400 rpm. Translation not tested.
+  - Heading: never locked on the bot. Only one usable spin-up (44.6-46.8 s): old code 0%, now 69% (1 of 40 replays
+    failed to lock). Encouraging for the 3lb, but 2 s of data.
+  - **Open:** from 49.5 to 60 s, both motors still working and the stick mostly at 80-100%, the bot stayed under ~550 rpm
+    with traction control capping at 5-15% (slip over the 18% target, wheels at ~500-650 bot rpm). The same
+    settings had spun it to ~2500 rpm in ~2.5 s before the 46.3 and 49.2 s hits. Cause unknown (pinned, upside down, wheel damage?).
 - **Boards 1 and 2 don't have this yet.** Replay the 3lb logs first (on the other computer):
   `python tools/c_replay/replay.py <log>.csv --against 13335b5`.
 
