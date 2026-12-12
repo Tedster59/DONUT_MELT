@@ -47,8 +47,8 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Boards 1 and 3 are flashed with `dual-core` at `ccb4335` (CH9 tank button), board 2 with the heading belief
-tracker and the 1lb settings (2026-12-12, see Boards).
+Board 1 is flashed with the heading belief tracker and the tank throttle ramp, board 2 with the heading belief
+tracker and the 1lb settings, board 3 at `ccb4335` (CH9 tank button) (2026-12-12, see Boards).
 
 ## Dual core (dual-core branch)
 
@@ -150,11 +150,21 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
   - The boot before the run was logged as a BROWNOUT (the other two match logs: power-on). Maybe the battery plug
     bouncing; check the connector and the board's power wires.
 
+## 3lb resets with CH9 (2026-12-12, board 1)
+
+The board restarted (fast LED blink) when CH9's uncapped tank mode was used. A motor was locked at the time: the
+bearing at the end of its shaft had seized (shaft straight, windings look fine). Most likely the stall current
+pulled the supply down; not proven, a restart wipes the log. `board1_3lb_tank_resets.csv` only has switch B
+tank driving after it: 24.25 V, 7 A at most, no restart.
+- Tank throttle now ramps up over `TANK_RAMP_MS` (400 ms), through zero on a reversal. Not yet driven.
+- To do: new bearing (check the mount's alignment), then CH9 wheels up. If it still restarts with both wheels free,
+  check the 5 V supply to the board; the next run's `B` event has the reason. Idea: cut a stalled motor's power.
+
 ## Boards
 
 | Board | Accel offsets | Flashed with |
 |---|---|---|
-| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` at `ccb4335` (`BOARD_ID 1`, `BOT_3LB`), flashed 2026-12-12: link ~990 Hz, LQ 100%, 0 I2C errors, ratio at its 2.70 start |
+| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` with the heading belief tracker and tank ramp (`BOARD_ID 1`, `BOT_3LB`), flashed 2026-12-12: 0 I2C errors, ratio at its 2.70 start, radio link not rechecked (transmitter off), not driven yet on this build |
 | 2 (**now in the 1lb bot**, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` with the heading belief tracker (`BOARD_ID 2`, `BOT_1LB`), flashed 2026-12-12 after its first 1lb match: 0 I2C errors, learnt ratio 2.033, not spun yet on this build |
 | 3 (out of the 1lb bot, spare once its receiver is replaced, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `ccb4335` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, CH9 tank button, not driven yet. **Receiver faulty, do not run until it is replaced (2026-12-12):** a wiggle test on USB cut the link for ~5 s, then the signal fell from -27 to -80..-88 dBm and stayed there after a power cycle; board 2 in a similar spot reads -28, so it is not the transmitter (likely the ceramic antenna, its joint or the radio). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |

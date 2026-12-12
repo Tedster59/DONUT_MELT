@@ -110,15 +110,45 @@ void handle_tank(bot_state_t* bot_state, double left_y_percent, double right_y_p
     #endif
 }
 
+// one motor's next throttle on the way to target: the size grows by at most step, shrinking is
+// immediate, and a change of direction starts again from zero
+static double tank_ramp(double current, double target, double step) {
+    if (current * target < 0) {
+        current = 0;
+    }
+    if (fabs(target) <= fabs(current)) {
+        return target;
+    }
+    double size = fmin(fabs(current) + step, fabs(target));
+    return target < 0 ? -size : size;
+}
+
 void handle_one_stick_tank(bot_state_t* bot_state, double right_y_percent, double right_x_percent) {
+    // turning: both motors the same way
+    double m1 = -right_x_percent;
+    double m2 = -right_x_percent;
     if (right_y_percent != 0) {
         // motor 1 reversed, motor 2 forward = drive forward (was the other way round, which drove
         // the 3lb bot backwards on a forward stick; turning and melty were already right)
-        handle_tank(bot_state, -right_y_percent, right_y_percent, right_x_percent);
-        return;
-    } 
+        m1 = -right_y_percent;
+        m2 = right_y_percent;
+    }
 
-    handle_tank(bot_state, -right_x_percent, -right_x_percent, right_x_percent);
+    #ifdef TANK_RAMP_MS
+        static double last_m1 = 0, last_m2 = 0;
+        static uint64_t last_us = 0;
+        uint64_t now = time_us_64();
+        uint64_t dt = now - last_us;
+        last_us = now;
+        if (dt > 20000) { // the motors were stopped or in melty: start from zero
+            last_m1 = last_m2 = 0;
+            dt = 0;
+        }
+        double step = dt / (TANK_RAMP_MS * 1000.0);
+        m1 = last_m1 = tank_ramp(last_m1, m1, step);
+        m2 = last_m2 = tank_ramp(last_m2, m2, step);
+    #endif
+    handle_tank(bot_state, m1, m2, right_x_percent);
 }
 
 // The melty motor throttles (sinusoidal translation, TRANSLATION_LEAD_US) and the heading LED arc are

@@ -126,6 +126,12 @@
 #define TANK_DRIVE_MAX_THROTTLE 0.125
 #define TANK_DRIVE_TURNING_MAX_THROTTLE 0.04
 
+// Tank throttle builds up over this long from 0 to 100% (letting off is immediate), and a reversal goes
+// to zero and builds up again. Without it a stick flick with the CH9 button held put full reverse on both
+// spinning motors at once. The 3lb kept resetting with it (2026-12-12), though one motor was also locked
+// by a seized bearing.
+#define TANK_RAMP_MS 400
+
 // Holding the CH9 button forces tank mode, wherever the drive mode switch is, with both caps lifted
 // to full throttle (same stick curve): for getting out of a pin or throwing the bot around on the
 // wheels' gyro effect. Released (or unassigned) = the switch decides, with the normal caps. Releasing
