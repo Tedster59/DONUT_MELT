@@ -76,6 +76,36 @@ def replay(tree, name, text, direction, n):
     return runs
 
 
+def load(log):
+    """the log's rows, its accel rpm as (s, rpm), and the input for replay.c"""
+    rows = [r for r in csv.DictReader(open(log)) if r["kind"] in "RACTHJ"]
+    for r in rows:
+        r["t"] = int(r["t_us"])
+    rows.sort(key=lambda r: r["t"])
+    lines, accel, last = [], [], None
+    for r in rows:
+        t = r["t"]
+        if r["kind"] == "R":
+            lines.append((t, f"R {t} {r['rssi']} 0"))
+        elif r["kind"] == "A":
+            lines.append((t, f"A {t} {r['accel_rpm']} 0"))
+            accel.append((t / 1e6, int(r["accel_rpm"])))
+        elif r["kind"] == "T":
+            # logged every ~12 ms, but the bot reads the accelerometers every 2 ms: fill in between
+            rpm = float(r["tc_accel_rpm"])
+            if last and t - last[0] < 40000:
+                n = (t - last[0]) // 2000
+                for i in range(1, n):
+                    ti = last[0] + (t - last[0]) * i // n
+                    lines.append((ti, f"T {ti} {last[1] + (rpm - last[1]) * i / n:.1f} 0"))
+            lines.append((t, f"T {t} {rpm} 0"))
+            last = (t, rpm)
+        elif r["kind"] == "C":
+            lines.append((t, f"C {t} {r['accel_rpm_corrected']} {r['correction']}"))
+    lines.sort(key=lambda x: x[0])
+    return rows, accel, "\n".join(x[1] for x in lines) + "\n"
+
+
 def score(ups, start, end):
     """locked, steered, wrong in % of the updates due between start and end (s)"""
     n = (end - start) / 0.05  # the tracker updates at 20 Hz (RSSI_HEADING_UPDATE_US)
@@ -104,22 +134,7 @@ def main():
     ap.add_argument("--out", help="write the tracker updates of the working tree's first run to this CSV")
     a = ap.parse_args()
 
-    rows = [r for r in csv.DictReader(open(a.log)) if r["kind"] in "RACTHJ"]
-    for r in rows:
-        r["t"] = int(r["t_us"])
-    rows.sort(key=lambda r: r["t"])
-    lines, accel = [], []
-    for r in rows:
-        if r["kind"] == "R":
-            lines.append(f"R {r['t']} {r['rssi']} 0")
-        elif r["kind"] == "A":
-            lines.append(f"A {r['t']} {r['accel_rpm']} 0")
-            accel.append((r["t"] / 1e6, int(r["accel_rpm"])))
-        elif r["kind"] == "T":
-            lines.append(f"T {r['t']} {r['tc_accel_rpm']} 0")
-        elif r["kind"] == "C":
-            lines.append(f"C {r['t']} {r['accel_rpm_corrected']} {r['correction']}")
-    text = "\n".join(lines) + "\n"
+    rows, accel, text = load(a.log)
 
     parts = a.at
     if not parts:
@@ -162,7 +177,7 @@ def main():
     if a.out:
         with open(a.out, "w", newline="") as f:
             wr = csv.writer(f)
-            wr.writerow(["t_us", "hd_state", "hd_rpm", "hd_quality", "hd_err_deg", "rssi_valid", "rssi_rpm"])
+            wr.writerow(["t_us", "hd_state", "hd_rpm", "hd_quality", "hd_err_deg", "rssi_valid", "rssi_rpm", "heading"])
             wr.writerows(now[0])
 
 

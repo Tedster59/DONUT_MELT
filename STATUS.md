@@ -47,8 +47,8 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Board 1 is flashed with `dual-core` at `3860471`, boards 2 and 3 at `ccb4335` (CH9 tank button,
-2026-12-12, see Boards).
+Boards 1 and 3 are flashed with `dual-core` at `ccb4335` (CH9 tank button), board 2 with the heading belief
+tracker and the 1lb settings (2026-12-12, see Boards).
 
 ## Dual core (dual-core branch)
 
@@ -136,16 +136,27 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
     with traction control capping at 5-15% (slip over the 18% target, wheels at ~500-650 bot rpm). The same
     settings had spun it to ~2500 rpm in ~2.5 s before the 46.3 and 49.2 s hits. The driver was being corralled and pinned then, so this is not
     evidence of a traction control fault.
-- **Boards 1 and 2 don't have this yet.** Replay the 3lb logs first (on the other computer):
-  `python tools/c_replay/replay.py <log>.csv --against 13335b5`.
+- **1lb match, board 2 at `ccb4335` (`board2_1lb_match.csv`, last 27 s of 85 s):** worked well, but the
+  heading jumped by ~180 deg. No failsafe. Solid lock from 69.6 s to the end (~2700 rpm); the jumps are in the
+  spin-ups at 61-65 s, and nothing locked from the big hit at ~65.5 s until 69.6 s.
+  - Cause: each 0.2 s window was matched as if the speed was constant, which smears the pattern in a hard
+    spin-up until half a turn off matches as well, and 3 such matches moved the heading (the jump rule above).
+  - Fix: the model phase follows the accelerometer inside the window, and the heading follows a belief over all
+    angles built up from every window. RSSI rpm estimates more than 15% off the accelerometer are ignored
+    (in the replay one after the hit gave a speed scale of 0.55).
+  - Scored with the new `tools/c_replay/heading_score.py` (heading worked out offline from the whole stretch):
+    within 45 deg 54% -> 60% (58.8-64.3 s) and 84% -> 100% (66.9-83.5 s, jumps 17 -> 0); board 3's log 45% -> 73%
+    and 94% -> 95%. **Not yet spun on a bot.** A big hit can still leave the heading turned.
+  - The boot before the run was logged as a BROWNOUT (the other two match logs: power-on). Maybe the battery plug
+    bouncing; check the connector and the board's power wires.
 
 ## Boards
 
 | Board | Accel offsets | Flashed with |
 |---|---|---|
-| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` at `3860471` (`BOARD_ID 1`, `BOT_3LB`, learnt traction ratio), flashed 2026-12-12: 0 I2C errors, ratio at its 2.70 start, receiver talking but radio link not rechecked (LQ 0%) |
-| 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` with the CH9 tank button, heading and re-arm fixes (`BOARD_ID 2`, `BOT_3LB`), flashed 2026-12-12: link ~990 Hz, LQ 99-100%, 0 I2C errors, ratio at its 2.70 start, not driven yet; motor 1 is being replaced; harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
-| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `ccb4335` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, CH9 tank button, not driven yet. **Receiver faulty, do not run until it is replaced (2026-12-12):** a wiggle test on USB cut the link for ~5 s, then the signal fell from -27 to -80..-88 dBm and stayed there after a power cycle; board 2 in a similar spot reads -28, so it is not the transmitter (likely the ceramic antenna, its joint or the radio). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
+| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` at `ccb4335` (`BOARD_ID 1`, `BOT_3LB`), flashed 2026-12-12: link ~990 Hz, LQ 100%, 0 I2C errors, ratio at its 2.70 start |
+| 2 (**now in the 1lb bot**, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` with the heading belief tracker (`BOARD_ID 2`, `BOT_1LB`), flashed 2026-12-12 after its first 1lb match: 0 I2C errors, learnt ratio 2.033, not spun yet on this build |
+| 3 (out of the 1lb bot, spare once its receiver is replaced, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `ccb4335` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, CH9 tank button, not driven yet. **Receiver faulty, do not run until it is replaced (2026-12-12):** a wiggle test on USB cut the link for ~5 s, then the signal fell from -27 to -80..-88 dBm and stayed there after a power cycle; board 2 in a similar spot reads -28, so it is not the transmitter (likely the ceramic antenna, its joint or the radio). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
 `BOARD_ID` in `donut_3lb_config.h` selects the offsets and `BOT` the bot's own settings: **set both

@@ -2,7 +2,8 @@
 // on a dumped log. Built and started by replay.py. Reads the log on stdin as "kind t_us a b" lines in
 // time order (R: rssi; A: raw accel rpm; C: corrected accel rpm, correction factor; T: traction
 // control's fast corrected accel rpm) and prints one
-// line per tracker update: t_us state tracker_rpm quality err_deg rssi_valid rssi_rpm.
+// line per tracker update: t_us state tracker_rpm quality err_deg rssi_valid rssi_rpm
+// heading (how far into the rotation the bot is steered by, 0..1, -1 = not steering).
 #include <stdarg.h>
 #include "donut_config.h"
 
@@ -35,8 +36,10 @@ void logger_log_record(char kind, uint8_t a, uint16_t b) {
     } else if (kind == 'J') {
         double rpm = 0, slope = 0;
         bool valid = rssi_rpm_current(&rpm, &slope);
-        printf("%llu %d %.1f %.2f %.1f %d %.0f\n", (unsigned long long)sim_us, h_state, h_rpm, a / 100.0,
-               ((int)b - 32768) / 10.0, valid, rpm);
+        double period, elapsed;
+        bool steering = rssi_heading_timing(sim_us, 0, 0, &period, &elapsed);
+        printf("%llu %d %.1f %.2f %.1f %d %.0f %.4f\n", (unsigned long long)sim_us, h_state, h_rpm, a / 100.0,
+               ((int)b - 32768) / 10.0, valid, rpm, steering ? elapsed / period : -1.0);
     }
 }
 
