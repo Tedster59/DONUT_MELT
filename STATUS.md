@@ -47,8 +47,8 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Board 1 is flashed with `dual-core` at `3860471`, board 2 with the CH9 tank button build, board 3 at
-`abc62b1` (2026-12-12, see Boards).
+Board 1 is flashed with `dual-core` at `3860471`, boards 2 and 3 at `ccb4335` (CH9 tank button,
+2026-12-12, see Boards).
 
 ## Dual core (dual-core branch)
 
@@ -145,7 +145,7 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
 |---|---|---|
 | 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` at `3860471` (`BOARD_ID 1`, `BOT_3LB`, learnt traction ratio), flashed 2026-12-12: 0 I2C errors, ratio at its 2.70 start, receiver talking but radio link not rechecked (LQ 0%) |
 | 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` with the CH9 tank button, heading and re-arm fixes (`BOARD_ID 2`, `BOT_3LB`), flashed 2026-12-12: link ~990 Hz, LQ 99-100%, 0 I2C errors, ratio at its 2.70 start, not driven yet; motor 1 is being replaced; harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
-| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `abc62b1` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, radio link not rechecked, not yet driven. Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
+| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `ccb4335` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, link ~990 Hz, LQ 100%, CH9 tank button, not driven yet. Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
 `BOARD_ID` in `donut_3lb_config.h` selects the offsets and `BOT` the bot's own settings: **set both
