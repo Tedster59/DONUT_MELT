@@ -89,22 +89,23 @@ CUT_REASONS = {1: "failsafe", 2: "killswitch"}
 EVENT_KINDS = ("F", "f", "W", "L", "l", "K", "k", "G", "B", "X")
 BOOT_REASONS = {1: "power-on", 2: "BROWNOUT", 4: "SUPPLY GLITCH", 8: "RUN pin", 16: "WATCHDOG TIMEOUT",
                 32: "reboot after flashing (bootrom/picotool)"}
-RECORD_KINDS = "RAPDCMTUVSHJEIQ"
+RECORD_KINDS = "RAPDCMTUVSHJEIQN"
 HD_STATES = {0: "idle", 1: "acquiring", 2: "locked", 3: "holding"}
 TC_STATES = {0: "off", 1: "uncalibrated", 2: "no ESC telemetry", 3: "watching", 4: "limiting"}
 
 
 def read_traction(path):
     """Traction control records: motor rpm (M), state + fast accel rpm (T), cap + reference (U),
-    slip + wheel rpm in bot-equivalent rpm (V), slip target when it changes (S, from the S1 slider).
-    Logs from before traction control have none."""
+    slip + wheel rpm in bot-equivalent rpm (V), slip target when it changes (S, from the S1 slider),
+    motor/bot ratio in use when it changes (N, learnt on the bot). Logs from before traction control
+    have none."""
     tc = {"m_t": [], "m_rpm": [], "t_t": [], "state": [], "accel": [], "u_t": [], "cap": [], "ref": [],
-          "v_t": [], "slip": [], "wheel": [], "s_t": [], "target": []}
+          "v_t": [], "slip": [], "wheel": [], "s_t": [], "target": [], "n_t": [], "ratio": []}
     pending = {}
     with open(path) as f:
         for row in csv.DictReader(f):
             kind = row["kind"]
-            if kind not in "MTUVS":
+            if kind not in "MTUVSN":
                 continue
             t = int(row["t_us"]) / 1e6
             if kind == "M":
@@ -122,6 +123,9 @@ def read_traction(path):
                 tc["u_t"].append(t)
                 tc["cap"].append(float(row["tc_ceiling"]))
                 tc["ref"].append(int(row["tc_ref_rpm"]))
+            elif kind == "N":
+                tc["n_t"].append(t)
+                tc["ratio"].append(float(row["tc_ratio"]))
             elif kind == "S":
                 tc["s_t"].append(t)
                 tc["target"].append(float(row["tc_target"]))
@@ -270,6 +274,9 @@ def suggest_calibration(tc, min_accel_rpm=800):
           f"median {pct(50):.3f}, 90th pct {pct(90):.3f}")
     print(f"  suggested: #define TC_MOTOR_RPM_PER_BOT_RPM {pct(10):.3f}"
           "  (from the gentlest, steadiest spins; check the ratio plot is flat there)")
+    if tc["ratio"]:
+        print(f"  ratio the bot used (learnt, TC_RATIO_LEARN): {tc['ratio'][0]:.3f} at the start of the log, "
+              f"{tc['ratio'][-1]:.3f} at the end")
     return pct(10)
 
 

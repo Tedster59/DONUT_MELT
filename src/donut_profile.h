@@ -27,7 +27,7 @@ typedef enum {
     PROF_BATTERY,    // battery_update
     PROF_LOGGER,     // logger_update
     PROF_TELEMETRY,  // telemetry to the transmitter and USB diagnostics
-    PROF_RPM_CURVE,  // rpm_curve_update and traction_update_switch
+    PROF_RPM_CURVE,  // rpm_curve_update and traction_update
     PROF_DSHOT_IRQ,  // core 1: eRPM decode and both motor frames (was the DShot timer interrupt on core 0)
     PROF_CORE1,      // one core 1 loop pass (LED + plan check; includes DSHOT_IRQ when a frame is due)
     PROF_COUNT

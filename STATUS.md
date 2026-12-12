@@ -124,7 +124,7 @@ Board 4 should be reflashed with current code before it goes in a bot.
 | Motors | facing outwards, Tekko32 (AM32 2.20) | facing inwards, 35 A HAKRC_K_F421 (AM32 2.20), all 14-magnet |
 | Battery | 6S, warn 21.0 V | 4S, warn 14.0 V |
 | LED offset | 0.45 | 0.25 (legacy 1lb value, not yet checked) |
-| Traction ratio | 2.50 (measured) | 1.90 (geometry: 45 mm wheels, inner faces 70.5 mm apart), check from a log |
+| Traction ratio | 2.70 start, learnt on the bot (2.30-2.95) | 1.90 start (geometry), learnt on the bot (1.50-2.35) |
 | ESC current | works (~0 A idle) | no sensor (reads ~77 A idle): ignored (`ESC_NO_CURRENT_SENSOR`). **Keep the AM32 current limit at 0**: a 50 A limit against the fake reading made the motors spin ~0.5 s then only twitch until a power cycle (the reseller says the same) |
 
 Directions: tank forward was backwards on the beetle (fixed in code: motor 1 reversed, motor 2
@@ -172,6 +172,15 @@ an arm during the save is ignored, boot reason logged correctly. Not yet driven 
 
 ## Traction control
 
+- **Ratio learnt on the bot (`TC_RATIO_LEARN`, 2026-12-11, not yet flashed or spun)**: 10th
+  percentile of motor rpm / accel rpm over ~1 s windows of steady spinning (>= 800 rpm, slope
+  < 250 rpm/s, applied throttle >= 15%); each window moves the ratio 30% of the way, at most +1% /
+  -3% (slow up: pushing a wall looks like a higher ratio). Bounds 2.30-2.95 (3lb), 1.50-2.35 (1lb:
+  inward motors may ride the inner edge, ~1.57). Saved to flash after 2 s killed if it moved >= 0.5%;
+  the config value is only the start. Shown on the ACCEL REST line (`tc ratio ... (learnt)`), at
+  boot, and as `N` log records (dump_log.py prints start/end). Replay on the logs: settles at
+  2.69-2.70 on the fresh set from 2.50/2.70/2.90 in ~10 windows, ~2.58 on the worn set. After a
+  wheel change it climbs ~1%/s of steady spinning (no reset gesture yet).
 - Calibration (2026-12-11): ratio = `TC_CONTACT_RADIUS_MM / (TC_WHEEL_DIAMETER_MM / 2)` = 69.5 / 25.75
   = **2.70** for the fresh wheels (51.5 mm), from two board 2 runs (10th percentile 2.700 / 2.704).
   The old 2.50 (worn 52.3 mm set, third_spin.csv) = contact at ~65 mm; geometry says 60.7 mm. New

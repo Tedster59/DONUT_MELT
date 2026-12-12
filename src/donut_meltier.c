@@ -148,6 +148,7 @@ void init_bot_systems() {
     #endif
 
     rpm_curve_init();
+    traction_init();
 
     motor_init_all(DSHOT_SPEED, MOTOR1_PIN, MOTOR1_PIO, MOTOR2_PIN, MOTOR2_PIO, &bot_state);
 
@@ -330,7 +331,7 @@ void always() {
         #ifdef DONUT_3LB_CONFIG
             PROF_START(PROF_RPM_CURVE);
             rpm_curve_update(&bot_state, donut_is_live(), donut_is_killswitch_active());
-            traction_update_switch(&bot_state);
+            traction_update(&bot_state, donut_is_killswitch_active());
             PROF_STOP(PROF_RPM_CURVE);
         #endif
 

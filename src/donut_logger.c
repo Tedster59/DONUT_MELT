@@ -296,9 +296,9 @@ static void dump_saved_log(void) {
         (unsigned long)h->version, (unsigned long)h->record_count, (unsigned long)h->dropped,
         (unsigned long)n_events, (unsigned long)(h->version >= 2 ? h->events_dropped : 0));
     // 32 columns; every row prints all of them (TC_COLS = the traction control, heading, battery and current columns left empty)
-    // (prof_section / prof_max_us come last; only 'Q' rows fill them, other rows stop at esc_i2_a and
-    // CSV readers treat the missing two as empty)
-    printf("kind,t_us,rssi,lq,throttle_pct,accel_rpm,rssi_rpm,confidence,rssi_state,drive_rpm,correction,accel_rpm_corrected,fs_reasons,fs_ms,ch5,motor,motor_rpm,tc_state,tc_accel_rpm,tc_ceiling,tc_ref_rpm,tc_slip,tc_wheel_rpm,tc_target,hd_state,hd_rpm,hd_quality,hd_err_deg,batt_v,esc_temp_c,esc_i1_a,esc_i2_a,prof_section,prof_max_us\n");
+    // (prof_section / prof_max_us and tc_ratio come last; only 'Q' and 'N' rows fill them, other rows
+    // stop at esc_i2_a and CSV readers treat the missing ones as empty)
+    printf("kind,t_us,rssi,lq,throttle_pct,accel_rpm,rssi_rpm,confidence,rssi_state,drive_rpm,correction,accel_rpm_corrected,fs_reasons,fs_ms,ch5,motor,motor_rpm,tc_state,tc_accel_rpm,tc_ceiling,tc_ref_rpm,tc_slip,tc_wheel_rpm,tc_target,hd_state,hd_rpm,hd_quality,hd_err_deg,batt_v,esc_temp_c,esc_i1_a,esc_i2_a,prof_section,prof_max_us,tc_ratio\n");
     for (uint32_t i = 0; i < h->record_count; i++) {
         const log_record_t* r = &records[i];
         switch (r->kind) {
@@ -338,6 +338,10 @@ static void dump_saved_log(void) {
                 // loop profile (donut_profile.h): a = PROF_* section, b = its worst pass in that window (us)
                 // kind, t_us, the 30 columns rssi..esc_i2_a empty, then prof_section, prof_max_us
                 printf("Q,%lu,%s%u,%u\n", (unsigned long)r->t_us, ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,", r->a, r->b);
+                break;
+            case 'N':
+                // traction ratio in use (donut_traction.c): b = ratio * 10000
+                printf("N,%lu,%s,,%.4f\n", (unsigned long)r->t_us, ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,", r->b / 10000.0f);
                 break;
             case 'I':
                 // ESC currents (donut_battery.c): a = motor 1 A (255 = none), b = motor 2 A (65535 = none)

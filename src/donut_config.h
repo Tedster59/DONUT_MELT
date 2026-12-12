@@ -205,18 +205,50 @@ void donut_note_loop_blocked(void);
 //     ~69.5 mm, ~9 mm outside the tread centre line (60.7 mm): new wheels ride on their outer edge,
 //     which is where they wear. Expect the ratio to sink toward ~2.5 as a set wears in;
 //     dump_log.py prints a suggested value after every run.
+// With TC_RATIO_LEARN (below) this is only the starting value: the bot learns the ratio while
+// spinning, saves it to flash, and keeps it between TC_RATIO_MIN and TC_RATIO_MAX.
 #if defined(BOT) && BOT == BOT_1LB
     // 1lb bot: geometry only, not yet checked against a log. 45 mm wheels, 15 mm wide, inner faces
     // 70.5 mm apart = 85.5 mm between tread centres = 42.75 mm contact radius / 22.5 mm wheel radius
-    // = 1.90. On the beetle the measured ratio came out ~8% above its geometry, so expect ~2.0;
-    // starting from the lower geometric value errs on the side of seeing slip, not hiding it.
+    // = 1.90. Its motors face inwards, so the wheels may ride on their inner edge instead of the
+    // outer one like the beetle's (35 mm = 1.57) or still the outer (50 mm = 2.23).
     #define TC_WHEEL_DIAMETER_MM 45.0
     #define TC_MOTOR_RPM_PER_BOT_RPM (1.90 * 45.0 / TC_WHEEL_DIAMETER_MM)
+    #define TC_RATIO_MIN 1.50
+    #define TC_RATIO_MAX 2.35
 #else
     #define TC_WHEEL_DIAMETER_MM 51.5
     #define TC_CONTACT_RADIUS_MM 69.5     // fresh wheels; ~65 once worn in (see above)
     #define TC_MOTOR_RPM_PER_BOT_RPM (TC_CONTACT_RADIUS_MM / (TC_WHEEL_DIAMETER_MM / 2.0))
+    #define TC_RATIO_MIN 2.30
+    #define TC_RATIO_MAX 2.95
 #endif
+
+// Learns the ratio on the bot instead of reflashing as the wheels wear: the same 10th percentile
+// dump_log.py uses, of motor rpm / accel rpm while spinning steadily (accel rpm >= MIN_RPM, changing
+// less than MAX_SLOPE, applied throttle >= MIN_THROTTLE), over windows of WINDOW samples taken every
+// INTERVAL (~1 s of steady spinning each). Each window moves the ratio GAIN of the way to that
+// window's value, at most MAX_UP / MAX_DOWN of the ratio: slow up, because pushing against a wall
+// or opponent (wheels slipping, bot steady) looks like a higher ratio, and a ratio learnt too high
+// hides slip. Replayed on the logs: from 2.50, 2.70 or 2.90 it settles at 2.69-2.70 on the fresh
+// set in ~10 windows (the hand-picked value) and ~2.58 on the worn set (third_spin.csv).
+// The learnt ratio is written to flash once the bot is killed, when it has moved by SAVE_CHANGE,
+// and used from the next power-up. Starts from TC_MOTOR_RPM_PER_BOT_RPM if nothing is saved.
+// Each spin's value is logged ('N' records); dump_log.py prints it.
+#define TC_RATIO_LEARN
+#define TC_RATIO_LEARN_MIN_RPM 800
+#define TC_RATIO_LEARN_MAX_SLOPE 250        // rpm/s; spin-ups slip, slow-downs brake the wheels
+#define TC_RATIO_LEARN_SLOW_TAU_US 250000   // slope = filtered accel rpm minus this slower filter of it
+#define TC_RATIO_LEARN_MIN_THROTTLE 0.15
+#define TC_RATIO_LEARN_INTERVAL_US 10000
+#define TC_RATIO_LEARN_WINDOW 100
+#define TC_RATIO_LEARN_PERCENTILE 0.10
+#define TC_RATIO_LEARN_GAIN 0.3
+#define TC_RATIO_LEARN_MAX_UP 0.01          // per window
+#define TC_RATIO_LEARN_MAX_DOWN 0.03        // per window
+#define TC_RATIO_SAVE_CHANGE 0.005
+#define TC_RATIO_PERSIST_DELAY_MS 2000      // killswitch on this long before writing to flash
+#define TC_RATIO_FLASH_OFFSET (RPM_CURVE_FLASH_OFFSET - 4096) // the sector below the rpm curve's
 
 #define TC_TARGET_SLIP 0.30         // wheels allowed this much faster than the bot (0.30 = 30%). 0.15 was in
                                     // control but took 6.1 s to 2000 rpm; off (60-100% slip) hit 2000 in ~2.9 s

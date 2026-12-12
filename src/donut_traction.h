@@ -45,8 +45,16 @@ void traction_reset(void);
 // true when the drive should skip the THROTTLE_PC_P ramp and let traction control limit instead
 bool traction_controls_throttle(void);
 
-// Call every main loop: handles the TC_TOGGLE_CHANNEL on/off toggle (does nothing without one).
-void traction_update_switch(bot_state_t* bot_state);
+// Call once at boot (after the flash is usable): loads the learnt ratio (TC_RATIO_LEARN).
+void traction_init(void);
+
+// Call every main loop: handles the TC_TOGGLE_CHANNEL on/off toggle (if there is one), and writes a
+// learnt ratio that has moved to flash once the bot has been killed for a moment.
+void traction_update(bot_state_t* bot_state, bool killed);
+
+// motor rpm per bot rpm in use, and whether it's learnt (TC_RATIO_LEARN) rather than the configured one
+double traction_ratio(void);
+bool traction_ratio_learnt(void);
 
 uint8_t traction_state(void);
 
