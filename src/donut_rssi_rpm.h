@@ -30,6 +30,10 @@ uint8_t rssi_rpm_state(void);
 // and that trend (rpm/s). False when there is no usable estimate.
 bool rssi_rpm_current(double* rpm, double* slope_rpm_per_s);
 
+// The latest locked estimate as measured: the rpm at mid_us, the middle of its ~0.5 s window, not moved
+// to now. For comparing with another rpm at the same moment. False when unlocked.
+bool rssi_rpm_measured(double* rpm, uint64_t* mid_us);
+
 // RPM curve calibration from RSSI: true when RSSI is locked AND the speed has been steady over the
 // whole RSSI window (accel spread and consecutive RSSI estimates within RSSI_CAL_MAX_SPREAD).
 // raw_rpm is the raw accelerometer rpm averaged over the same window the RSSI estimate covers,

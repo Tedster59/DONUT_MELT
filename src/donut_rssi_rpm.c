@@ -396,6 +396,15 @@ bool rssi_rpm_current(double* rpm, double* slope_rpm_per_s) {
     return true;
 }
 
+bool rssi_rpm_measured(double* rpm, uint64_t* mid_us) {
+    if (!rssi_rpm_is_locked()) {
+        return false;
+    }
+    *rpm = last_valid_rpm;
+    *mid_us = last_valid_us - RSSI_RPM_BUF_SIZE * RSSI_RPM_GRID_INTERVAL_US / 2;
+    return true;
+}
+
 double get_rpm_rssi(double right_x_percent, double accel_offset_cm) {
     // always run the accel path: it keeps bot_state->rpm (our search seed) current
     // and is the fallback whenever the RSSI estimate is stale or unconfident.

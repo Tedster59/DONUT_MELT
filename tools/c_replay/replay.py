@@ -9,6 +9,10 @@ Compiles src/donut_rssi_rpm.c and src/donut_rssi_heading.c unchanged, so edit th
 donut_config.h) and run it again: there is no Python copy of the logic to keep in step.
 Needs gcc (on PATH, in C:/msys64, or named by the CC environment variable); no Python packages.
 
+The tracker's result depends a lot on exactly when its updates fall (one match accepted or not changes
+everything after it), so each version runs --runs times with shifted update ticks. The table shows the
+mean and the (lowest-highest) run: don't read anything into differences smaller than that spread.
+
 steered = the tracker drives the heading (locked or holding). wrong = steered while a good match
 (quality >= 0.6) puts the pattern more than 60 deg from the model.
 """
@@ -60,12 +64,33 @@ def checkout(ref):
     return tree, sha
 
 
-def replay(tree, name, text, direction):
+def replay(tree, name, text, direction, n):
+    """n runs, each a list of updates (t_us, state, rpm, quality, err_deg, rssi_valid, rssi_rpm)"""
     exe, env = build(tree, name)
-    r = subprocess.run([str(exe), direction], input=text, capture_output=True, text=True, env=env)
-    if r.returncode:
-        sys.exit(f"{name}: the replay crashed (exit code {r.returncode})")
-    return [tuple(float(x) for x in line.split()) for line in r.stdout.splitlines()]
+    runs = []
+    for i in range(n):
+        r = subprocess.run([str(exe), direction, str(i * 50000 // n)], input=text, capture_output=True, text=True, env=env)
+        if r.returncode:
+            sys.exit(f"{name}: the replay crashed (exit code {r.returncode})")
+        runs.append([tuple(float(x) for x in line.split()) for line in r.stdout.splitlines()])
+    return runs
+
+
+def score(ups, start, end):
+    """locked, steered, wrong in % of the updates due between start and end (s)"""
+    n = (end - start) / 0.05  # the tracker updates at 20 Hz (RSSI_HEADING_UPDATE_US)
+    w = [u for u in ups if start <= u[0] / 1e6 < end]
+    steer = [u for u in w if u[1] >= 2]
+    wrong = sum(1 for u in steer if u[3] >= 0.6 and abs(u[4]) > 60)
+    return [min(100, 100 * k / n) for k in (sum(u[1] == 2 for u in w), len(steer), wrong)]
+
+
+def show(name, scores):
+    cols = []
+    for label, v in zip(("locked", "steered", "wrong"), zip(*scores)):
+        spread = f" ({min(v):.0f}-{max(v):.0f})" if len(v) > 1 else ""
+        cols.append(f"{label} {sum(v) / len(v):3.0f}%{spread:9s}")
+    print(f"  {name:22s} " + "  ".join(cols))
 
 
 def main():
@@ -74,11 +99,12 @@ def main():
     ap.add_argument("--against", metavar="REF", help="also replay this commit's code")
     ap.add_argument("--at", nargs=2, type=float, action="append", metavar=("START", "END"),
                     help="stretch to report, in s (repeatable; default: every stretch spinning >= 800 rpm)")
+    ap.add_argument("--runs", type=int, default=20, help="replays per version (default 20)")
     ap.add_argument("--clockwise", action="store_true", help="the run was spun clockwise")
-    ap.add_argument("--out", help="write the working tree's tracker updates to this CSV")
+    ap.add_argument("--out", help="write the tracker updates of the working tree's first run to this CSV")
     a = ap.parse_args()
 
-    rows = [r for r in csv.DictReader(open(a.log)) if r["kind"] in "RACHJ"]
+    rows = [r for r in csv.DictReader(open(a.log)) if r["kind"] in "RACTHJ"]
     for r in rows:
         r["t"] = int(r["t_us"])
     rows.sort(key=lambda r: r["t"])
@@ -89,6 +115,8 @@ def main():
         elif r["kind"] == "A":
             lines.append(f"A {r['t']} {r['accel_rpm']} 0")
             accel.append((r["t"] / 1e6, int(r["accel_rpm"])))
+        elif r["kind"] == "T":
+            lines.append(f"T {r['t']} {r['tc_accel_rpm']} 0")
         elif r["kind"] == "C":
             lines.append(f"C {r['t']} {r['accel_rpm_corrected']} {r['correction']}")
     text = "\n".join(lines) + "\n"
@@ -109,29 +137,33 @@ def main():
     h = [r for r in rows if r["kind"] == "H"]
     jl = [r for r in rows if r["kind"] == "J"]
     if h and len(h) == len(jl):
-        runs.append(("logged on the bot", [(x["t"], float(x["hd_state"]), float(x["hd_rpm"]), float(y["hd_quality"]),
-                                            float(y["hd_err_deg"])) for x, y in zip(h, jl)]))
+        runs.append(("logged on the bot", [[(x["t"], float(x["hd_state"]), float(x["hd_rpm"]), float(y["hd_quality"]),
+                                            float(y["hd_err_deg"])) for x, y in zip(h, jl)]]))
     if a.against:
         tree, sha = checkout(a.against)
-        runs.append((f"C code at {sha}", replay(tree, sha, text, direction)))
-    now = replay(ROOT, "working_tree", text, direction)
+        runs.append((f"C code at {sha}", replay(tree, sha, text, direction, a.runs)))
+    now = replay(ROOT, "working_tree", text, direction, a.runs)
     runs.append(("C code, working tree", now))
 
+    total = {name: [[0, 0, 0] for _ in r] for name, r in runs}
     for start, end in parts:
-        n = (end - start) / 0.05  # the tracker updates at 20 Hz (RSSI_HEADING_UPDATE_US)
         print(f"{start:.1f}-{end:.1f} s")
-        for name, ups in runs:
-            w = [u for u in ups if start <= u[0] / 1e6 < end]
-            steer = [u for u in w if u[1] >= 2]
-            wrong = sum(1 for u in steer if u[3] >= 0.6 and abs(u[4]) > 60)
-            pct = lambda k: min(100, 100 * k / n)
-            print(f"  {name:24s} locked {pct(sum(u[1] == 2 for u in w)):3.0f}%   steered {pct(len(steer)):3.0f}%   "
-                  f"wrong {pct(wrong):3.0f}%")
+        for name, r in runs:
+            scores = [score(ups, start, end) for ups in r]
+            show(name, scores)
+            for tot, sc in zip(total[name], scores):
+                for c in range(3):
+                    tot[c] += sc[c] * (end - start)
+    length = sum(end - start for start, end in parts)
+    if len(parts) > 1:
+        print(f"all {length:.1f} s")
+        for name, _ in runs:
+            show(name, [[c / length for c in tot] for tot in total[name]])
     if a.out:
         with open(a.out, "w", newline="") as f:
             wr = csv.writer(f)
             wr.writerow(["t_us", "hd_state", "hd_rpm", "hd_quality", "hd_err_deg", "rssi_valid", "rssi_rpm"])
-            wr.writerows(now)
+            wr.writerows(now[0])
 
 
 if __name__ == "__main__":

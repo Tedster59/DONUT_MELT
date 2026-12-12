@@ -141,6 +141,11 @@ void donut_note_loop_blocked(void);
 #define RSSI_HEADING_WINDOW_US 200000      // RSSI analysed per update (~4-10 rotations at 1200-3000 rpm)
 #define RSSI_HEADING_UPDATE_US 50000       // update rate (20 Hz)
 #define RSSI_HEADING_HARMONICS 4           // pattern harmonics matched (the 3rd carries most of the precision)
+#define RSSI_HEADING_ACCEL_TAU_US 15000    // low pass on the tracker's own accel rpm. bot_state->rpm averages 8
+                                           // rotations and runs ~0.16 s late (board3_match_failsafe.csv): 5-7%
+                                           // off in a hard spin-up, so the heading never locked
+#define RSSI_HEADING_SLOPE_UPDATES 6       // updates the speed trend is fitted over (0.25 s)
+#define RSSI_HEADING_MAX_SLOPE 1500.0      // rpm/s: the trend is limited to this, and the tracker doesn't start above it
 #define RSSI_HEADING_KP 0.5                // fraction of the measured phase error corrected per update
 #define RSSI_HEADING_KS 0.005              // accel-to-true-rpm scale correction per update (error / update period)
 #define RSSI_HEADING_TEMPLATE_TAU_US 2000000 // how slowly the learned pattern adapts
@@ -156,11 +161,8 @@ void donut_note_loop_blocked(void);
                                            // RSSI rpm, keeping the angle (both speeds get noisy on rough ground)
 #define RSSI_HEADING_RESEED_UPDATES 3      // ...only after this many updates in a row disagree (one RSSI rpm
                                            // can be a 3/4 or 4/3 alias; one update at that speed = 150 deg)
-#define RSSI_HEADING_SCALE_DIFF 0.02       // tracker rpm this far from the RSSI rpm...
-#define RSSI_HEADING_SCALE_UPDATES 10      // ...for this many updates in a row: set the accel scale from the
-                                           // RSSI and accel rpm averaged over them, keeping the angle and lock.
-                                           // A scale 2-9% off slips the heading round about once a second
-                                           // without ever re-seeding (board2_dualcore_spin.csv: 4% off)
+#define RSSI_HEADING_SCALE_GAIN 0.1        // accel scale: share of the way to RSSI rpm / accel rpm per RSSI estimate, both
+                                           // taken at the same moment (they agree within ~1% even in a spin-up)
 #define RSSI_HEADING_HOLD_US 2000000       // keep steering on the model this long after losing the lock
                                            // (heading_shadow2.csv: rough concrete, 28% locked, rejects come in bursts)
 #define RSSI_HEADING_LATENCY_US 0          // RSSI measurement to arrival delay, subtracted from timestamps

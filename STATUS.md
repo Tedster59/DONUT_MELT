@@ -115,9 +115,15 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
   3 agreeing good matches now move the model onto the pattern (1 while the angle is unknown).
 - **Re-arm:** the bot went live for 50 ms after the failsafe with the switch on killed (the debounced
   state was from before it). Now held off for 100 ms.
-- Real C code on that log (`tools/c_replay/replay.py`): 32% locked / 9% wrong heading, vs 16% / 14%
-  logged on the bot. **Still no lock while accelerating hard (500-900 rpm/s):** the tracker assumes
-  constant speed over its 200 ms window. Next step: put the accel trend into the phase model.
+- **Tracker speed (not yet flashed or driven):** it used `bot_state->rpm`, an average over 8 rotations that runs
+  ~0.16 s late, and an RSSI rpm moved 0.26 s forward with the speed trend. In a hard spin-up both were
+  5-7% off. It now reads the accelerometers itself (15 ms low pass) and learns the scale from RSSI rpm /
+  accel rpm at the same moment. An acceleration term in the phase model made no difference: left out.
+- Real C code on that log, mean of 20 replays (locked / wrong heading): original 14% / 8%, `4c7ed39`
+  ~50% / 17%, now ~76% / 16%; second spin-up 0% on the bot, ~37% with `4c7ed39`, ~96% now. Wrong heading is mostly
+  after the big hit and above 3400 rpm. Single replays vary by +-15 points with the update timing.
+- **Accel curve not set on board 3:** the match ran at a factor of 1.00-1.01. RSSI rpm / raw accel rpm is
+  flat at ~0.985 from 600 to 3000 rpm (256 samples).
 - **Boards 1 and 2 don't have this yet.** Replay the 3lb logs first (on the other computer):
   `python tools/c_replay/replay.py <log>.csv --against 13335b5`.
 

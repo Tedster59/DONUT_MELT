@@ -1,4 +1,5 @@
 #include "donut_rssi_heading.h"
+#include <string.h>
 
 #ifdef RSSI_HEADING
 
@@ -25,6 +26,17 @@ static uint64_t t_ref_us = 0;
 static double freq_hz = 0;
 static double accel_scale = 1;   // true rpm / raw accel rpm, learned from the RSSI phase
 
+// the tracker's own accelerometer rpm: raw readings with a short low pass, and its value at the last
+// updates for the trend
+#define ACCEL_READ_US 2000
+static double fast_rpm = 0;      // 0 = not spinning / not live
+static uint64_t fast_last_us = 0;
+#define FAST_HIST 12             // 0.55 s: reaches back to the middle of the RSSI rpm's window
+static double fast_hist[FAST_HIST]; // at the last updates, oldest first
+static uint64_t fast_hist_us[FAST_HIST];
+static uint64_t ratio_mid_us = 0; // the last RSSI rpm estimate compared with the accelerometer
+static uint8_t fast_n = 0;
+
 // pattern template (harmonic phasors in the model frame, fundamental pinned to phase 0)
 static float tmpl_re[H], tmpl_im[H];
 static bool tmpl_valid = false;
@@ -39,10 +51,7 @@ static uint64_t last_locked_us = 0; // last update that ended LOCKED (0 = not si
 static uint16_t bad_run = 0;     // consecutive rejected updates
 static uint8_t jump_run = 0;     // consecutive good matches > RSSI_HEADING_MAX_ERR_DEG off that agree on the error
 static double jump_err = 0;      // phase error of the last of them, turns
-static uint8_t rpm_diff_run = 0; // consecutive updates with the RSSI rpm > RSSI_HEADING_MAX_RPM_DIFF away
-static uint8_t scale_run = 0;    // consecutive updates with the RSSI rpm > RSSI_HEADING_SCALE_DIFF away
-static double scale_sum_rssi = 0; // RSSI and accel rpm summed over those updates
-static double scale_sum_accel = 0;
+static uint8_t rpm_diff_run = 0; // consecutive estimates with the RSSI rpm > RSSI_HEADING_MAX_RPM_DIFF away
 static uint64_t last_update_us = 0;
 static uint64_t last_rssi_ok_us = 0;
 
@@ -105,8 +114,73 @@ static void go_idle(void) {
     bad_run = 0;
     jump_run = 0;
     rpm_diff_run = 0;
-    scale_run = 0;
     last_locked_us = 0; // the angle is gone: no holding
+}
+
+static void read_fast_rpm(uint64_t now) {
+    if (_user_bot_state->rpm == 0) { // zeroed while the bot isn't live
+        fast_rpm = 0;
+        fast_n = 0;
+        return;
+    }
+    uint64_t dt = now - fast_last_us;
+    if (dt < ACCEL_READ_US) {
+        return;
+    }
+    fast_last_us = now;
+    double raw = accel_read_raw_rpm_2accel();
+    if (!(raw >= 0) || !isfinite(raw)) {
+        return;
+    }
+    fast_rpm = fast_rpm == 0 ? raw : fast_rpm + (double)dt / (RSSI_HEADING_ACCEL_TAU_US + (double)dt) * (raw - fast_rpm);
+}
+
+// call once per update: the speed trend (least squares, rpm/s) over the last RSSI_HEADING_SLOPE_UPDATES
+static double fast_rpm_slope(uint64_t now) {
+    if (fast_rpm == 0) {
+        return 0;
+    }
+    if (fast_n == FAST_HIST) {
+        memmove(fast_hist, fast_hist + 1, (FAST_HIST - 1) * sizeof(fast_hist[0]));
+        memmove(fast_hist_us, fast_hist_us + 1, (FAST_HIST - 1) * sizeof(fast_hist_us[0]));
+        fast_n--;
+    }
+    fast_hist_us[fast_n] = now - RSSI_HEADING_ACCEL_TAU_US; // the low pass runs that far behind
+    fast_hist[fast_n++] = fast_rpm;
+    if (fast_n < RSSI_HEADING_SLOPE_UPDATES) {
+        return 0;
+    }
+    double num = 0, den = 0;
+    for (int i = 0; i < RSSI_HEADING_SLOPE_UPDATES; i++) {
+        double dx = i - (RSSI_HEADING_SLOPE_UPDATES - 1) / 2.0; // sums to 0, so the mean drops out
+        num += dx * fast_hist[fast_n - RSSI_HEADING_SLOPE_UPDATES + i];
+        den += dx * dx;
+    }
+    return fmin(fmax(num / den / UPDATE_S, -RSSI_HEADING_MAX_SLOPE), RSSI_HEADING_MAX_SLOPE);
+}
+
+// RSSI rpm / accel rpm at the moment the RSSI rpm describes (its window's middle, ~0.26 s ago). Moving
+// the RSSI rpm to now with the speed trend instead left it several % off in a spin-up. True once per
+// RSSI estimate.
+static bool rssi_accel_ratio(double* ratio) {
+    double rpm;
+    uint64_t mid;
+    if (!rssi_rpm_measured(&rpm, &mid) || mid == ratio_mid_us) {
+        return false;
+    }
+    for (int i = 1; i < fast_n; i++) {
+        if (fast_hist_us[i - 1] <= mid && mid <= fast_hist_us[i]) {
+            double f = (double)(mid - fast_hist_us[i - 1]) / (double)(fast_hist_us[i] - fast_hist_us[i - 1]);
+            double accel = fast_hist[i - 1] + f * (fast_hist[i] - fast_hist[i - 1]);
+            if (accel < RSSI_RPM_MIN_SEED_RPM) {
+                return false;
+            }
+            ratio_mid_us = mid;
+            *ratio = rpm / accel;
+            return true;
+        }
+    }
+    return false;
 }
 
 static void log_update(float quality, double err_turns) {
@@ -129,8 +203,11 @@ static bool start_window(uint64_t now) {
     // the raw accel rpm, not the corrected one: the left stick trim and CH10 curve saves change the
     // correction mid-run, which shifted the tracker speed by the same few % with nothing to notice
     // (board2_dualcore_spin.csv: trimmed during the run, scale 4% off, heading slipped round ~1/s)
-    double accel_rpm = _user_bot_state->rpm;
-    bool accel_ok = accel_rpm >= RSSI_RPM_MIN_SEED_RPM;
+    double accel_slope = fast_rpm_slope(now);
+    double ratio = 0;
+    bool new_ratio = rssi_accel_ratio(&ratio);
+    double accel_rpm = fast_rpm + accel_slope * RSSI_HEADING_ACCEL_TAU_US / 1000000.0; // undo the low pass's delay
+    bool accel_ok = _user_bot_state->rpm >= RSSI_RPM_MIN_SEED_RPM && accel_rpm >= RSSI_RPM_MIN_SEED_RPM;
 
     if (rssi_ok) {
         last_rssi_ok_us = now;
@@ -153,12 +230,12 @@ static bool start_window(uint64_t now) {
     }
 
     if (state == RSSI_HEADING_IDLE) {
-        // start from the RSSI rpm, and only while the speed is steady enough to lock onto
-        if (!rssi_ok || !accel_ok || fabs(slope) > RSSI_RPM_MAX_SLOPE_RPM_S) {
+        // start from the RSSI rpm, unless the speed is changing too fast to follow
+        if (!new_ratio || !accel_ok || fabs(accel_slope) >= RSSI_HEADING_MAX_SLOPE) {
             return false;
         }
-        freq_hz = rssi_rpm / 60.0;
-        accel_scale = rssi_rpm / accel_rpm;
+        accel_scale = ratio;
+        freq_hz = accel_scale * accel_rpm / 60.0;
         phase_ref = 0;
         t_ref_us = now;
         state = RSSI_HEADING_ACQUIRING;
@@ -166,50 +243,30 @@ static bool start_window(uint64_t now) {
         bad_run = 0;
     }
 
-    // advance the model to now at the speed it had, then take the new speed from the accelerometer:
+    // take the new speed from the accelerometer and advance the model to now at the mean of both speeds:
     // it follows speed changes within a rotation or two (translation costs ~100-200 rpm in a second,
     // which a phase loop alone fell behind on and lost the lock: heading_shadow.csv), and the RSSI
     // phase corrects its scale (accel_scale) and pins the angle
-    phase_ref = frac(phase_ref + freq_hz * (double)(now - t_ref_us) / 1000000.0);
-    t_ref_us = now;
+    double freq_before = freq_hz;
     if (accel_ok) {
         freq_hz = accel_scale * accel_rpm / 60.0;
     }
-    if (rssi_ok && accel_ok && fabs(freq_hz * 60.0 - rssi_rpm) / rssi_rpm > RSSI_HEADING_SCALE_DIFF) {
-        // A steady few % off is too little to re-seed but slips the heading ~30 deg per update, more
-        // than the phase loop's slow scale learning (KS) can catch up on while most updates are
-        // rejected. After half a second of it, take the scale from the averages (single RSSI and accel
-        // readings are a few % noisy on their own) and keep the angle and the lock: replaying the logs,
-        // re-earning the lock here cost the rough concrete run (heading_shadow2.csv) half its lock.
-        scale_sum_rssi += rssi_rpm;
-        scale_sum_accel += accel_rpm;
-        if (++scale_run >= RSSI_HEADING_SCALE_UPDATES) {
-            accel_scale = scale_sum_rssi / scale_sum_accel;
-            freq_hz = accel_scale * accel_rpm / 60.0;
-            scale_run = 0;
+    phase_ref = frac(phase_ref + (freq_before + freq_hz) / 2 * (double)(now - t_ref_us) / 1000000.0);
+    t_ref_us = now;
+    if (new_ratio) {
+        if (fabs(ratio / accel_scale - 1) <= RSSI_HEADING_MAX_RPM_DIFF) {
+            accel_scale += RSSI_HEADING_SCALE_GAIN * (ratio - accel_scale);
+            rpm_diff_run = 0;
+        } else if (++rpm_diff_run >= RSSI_HEADING_RESEED_UPDATES) {
+            // the scale is well off (accel noise, or locked onto noise): take the RSSI's, keep the angle
+            // and earn the lock back. Only after several estimates in a row: a single one can be a
+            // harmonic alias (heading_drive1.csv: one 1504 among ~2005s, exactly 3/4), and one update
+            // at the wrong speed turns the heading 150 deg.
+            rpm_diff_run = 0;
+            accel_scale = ratio;
+            state = RSSI_HEADING_ACQUIRING;
+            good_run = 0;
         }
-    } else {
-        scale_run = 0;
-    }
-    if (scale_run == 0) {
-        scale_sum_rssi = 0;
-        scale_sum_accel = 0;
-    }
-    bool rpm_disagrees = rssi_ok && fabs(freq_hz * 60.0 - rssi_rpm) / rssi_rpm > RSSI_HEADING_MAX_RPM_DIFF;
-    rpm_diff_run = rpm_disagrees ? rpm_diff_run + 1 : 0;
-    if (rpm_diff_run >= RSSI_HEADING_RESEED_UPDATES) {
-        // the speed wandered off (accel noise, or locked onto noise): take the speed and scale from
-        // the RSSI rpm again but keep the angle, and earn the lock back. Only when the RSSI rpm has
-        // disagreed for several updates in a row: a single RSSI estimate can be a harmonic alias
-        // (heading_drive1.csv: one 1504 among ~2005s, exactly 3/4) and one update at the wrong speed
-        // turns the heading 150 deg.
-        rpm_diff_run = 0;
-        freq_hz = rssi_rpm / 60.0;
-        if (accel_ok) {
-            accel_scale = rssi_rpm / accel_rpm;
-        }
-        state = RSSI_HEADING_ACQUIRING;
-        good_run = 0;
     }
 
     // the samples in (now - window, now], oldest first
@@ -394,6 +451,7 @@ static void finish_window(void) {
 }
 
 void rssi_heading_update(void) {
+    read_fast_rpm(time_us_64());
     switch (step) {
         case HD_WAIT: {
             uint64_t now = time_us_64();
