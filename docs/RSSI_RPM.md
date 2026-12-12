@@ -24,7 +24,7 @@ Check on the bench with `RSSI_LINK_DIAGNOSTICS` enabled. The USB `LINK` line sho
 3. The best candidate's **confidence** is the fraction of the RSSI signal's energy in its harmonics: about 1.0 when the rotation explains all of it, near 0 for noise. An estimate counts as **locked** when all four hold:
    - confidence ≥ `RSSI_RPM_MIN_CONFIDENCE` (0.20)
    - the peak is not on the edge of the search band
-   - the peak isn't itself a harmonic. If half or a third of its frequency scores at least `RSSI_RPM_MAX_SUBHARMONIC_RATIO` (0.8) of its power, the real rotation is slower, and the estimate is rejected.
+   - the peak isn't itself a harmonic of a slower rotation. That rotation would also put power at frequencies the peak doesn't explain (f/2 and 3f/2, or f/3, 2f/3 and 4f/3). If that power is at least `RSSI_RPM_MAX_SUBHARMONIC_RATIO` (0.3) of the peak's, the estimate is rejected.
    - the estimate is younger than `RSSI_RPM_MAX_AGE_US` (200 ms)
 
 These settings come from replaying `first_spin.csv`. While powered, it was locked 99.6% of the time and stayed within 5% of the accelerometer. During a coast-down with a stale search centre, it produced no false locks.
@@ -117,6 +117,8 @@ The bot only records while live, so a failsafe shows up as a gap in the records.
 |---|---|---|
 | 1 | link LQ/RSSI | The last link stats frame had LQ < 70 or RSSI weaker than -105 dBm (the CRSF library's check) |
 | 2 | RC timeout | No RC frame for `RECEIVER_RC_TIMEOUT_US` (100 ms). The receiver stopped sending, or the serial link dropped. |
+
+After a failsafe clears, the bot also stays stopped for `FAILSAFE_REARM_HOLD_MS` (100 ms), so the killswitch is read again before it can go live.
 
 Any failsafe sets the "require zero throttle" latch, so after a blip the bot stays killed until you pull the throttle down.
 

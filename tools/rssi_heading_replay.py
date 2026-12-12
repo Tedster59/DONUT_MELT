@@ -8,7 +8,8 @@ is what the firmware does now;
 "pll" mode is the earlier phase/frequency loop.
 
 Usage: python tools/rssi_heading_replay.py heading_shadow.csv 8.2 34.8   (log, start s, end s)
-Needs numpy. Python replica of the firmware logic, not the compiled code.
+Needs numpy. Python replica of the firmware logic as of 2026-12-11, not the compiled code: it lacks the
+2026-12-12 changes. Use tools/c_replay/replay.py, which runs the real C code, to check the firmware.
 """
 import csv, bisect, numpy as np, collections, sys
 

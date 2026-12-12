@@ -60,6 +60,9 @@ def download(port, out_path, timeout_s=60):
                 if line.endswith(",prof_section,prof_max_us"):
                     # only 'Q' rows carry the two loop profile columns; the others stop before them
                     widths.add(ncols - 2)
+                elif line.endswith(",prof_section,prof_max_us,tc_ratio"):
+                    # 'N' rows fill every column, 'Q' rows stop at prof_max_us, the others before those
+                    widths.update((ncols - 1, ncols - 3))
                 lines.append(line)
                 deadline = time.time() + 5
             elif line and line[0] in RECORD_KINDS + "".join(EVENT_KINDS):

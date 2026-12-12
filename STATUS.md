@@ -1,4 +1,4 @@
-# DONUT_MELT status — 2026-12-06
+# DONUT_MELT status — 2026-12-12
 
 Snapshot of where the 3lb (and now 1lb) work stands, for picking it up in a later session. Most recent first
 within each section. Details live in the commit messages and the comments next to each setting.
@@ -47,7 +47,7 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Boards 1, 2 and 3 are flashed with `dual-core` at `3860471` (2026-12-12, see Boards).
+Boards 1 and 2 are flashed with `dual-core` at `3860471`, board 3 at `4c7ed39` (2026-12-12, see Boards).
 
 ## Dual core (dual-core branch)
 
@@ -101,13 +101,33 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
   reset after 20 failed reads in a row (ACCEL REST shows the count). Five reflashes: 0 errors. The
   runtime recovery hasn't been triggered by a real fault yet.
 
+## Match failsafe and heading fixes (2026-12-12, board 3 / 1lb)
+
+`board3_match_failsafe.csv`: 7.1 s RC timeout at 150.6 s. Link stats and RC stopped together within
+~10 ms of a hit (2740 -> 2200 rpm in ~50 ms), at -51 dBm / LQ 99%, 15.1 V, no board reset, CH5 still
+armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), its power/ground.
+**Not a code problem; hardware check still to do.** Lowest pack voltage 13.75 V at 97% throttle.
+- **RSSI rpm harmonic check:** it counted the peak's own harmonics as evidence for a slower rotation.
+  The 1lb pattern has 75-83% of its power in the fundamental (3lb: the 3rd harmonic), so nearly every
+  good estimate was rejected (0% valid for the 6 s second spin-up). Now only power at f/2, 3f/2 / f/3,
+  2f/3, 4f/3 counts.
+- **Heading jump:** errors over 60 deg were always ignored, so a slipped heading stayed half a turn off.
+  3 agreeing good matches now move the model onto the pattern (1 while the angle is unknown).
+- **Re-arm:** the bot went live for 50 ms after the failsafe with the switch on killed (the debounced
+  state was from before it). Now held off for 100 ms.
+- Real C code on that log (`tools/c_replay/replay.py`): 32% locked / 9% wrong heading, vs 16% / 14%
+  logged on the bot. **Still no lock while accelerating hard (500-900 rpm/s):** the tracker assumes
+  constant speed over its 200 ms window. Next step: put the accel trend into the phase model.
+- **Boards 1 and 2 don't have this yet.** Replay the 3lb logs first (on the other computer):
+  `python tools/c_replay/replay.py <log>.csv --against 13335b5`.
+
 ## Boards
 
 | Board | Accel offsets | Flashed with |
 |---|---|---|
 | 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` at `3860471` (`BOARD_ID 1`, `BOT_3LB`, learnt traction ratio), flashed 2026-12-12: 0 I2C errors, ratio at its 2.70 start, receiver talking but radio link not rechecked (LQ 0%) |
 | 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` at `3860471` (`BOARD_ID 2`, `BOT_3LB`, learnt traction ratio), flashed 2026-12-12: link ~990 Hz, LQ 100%, 0 I2C errors, ratio at its 2.70 start; harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
-| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `3860471` (`BOARD_ID 3`, `BOT_1LB`, learnt traction ratio), flashed 2026-12-12: 0 I2C errors, ratio at its 1.90 start, radio link not rechecked (no link during the check). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
+| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `4c7ed39` (`BOARD_ID 3`, `BOT_1LB`, heading + re-arm fixes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, radio link not rechecked, not yet driven. Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
 `BOARD_ID` in `donut_3lb_config.h` selects the offsets and `BOT` the bot's own settings: **set both
@@ -287,6 +307,9 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
 
 ## Workflow notes
 
+- Test RSSI rpm / heading changes on a log with the real C code, no bot needed: `python
+  tools/c_replay/replay.py <log>.csv --against HEAD` compiles `src/` with the PC's gcc (MSYS2) and
+  compares it with the last commit.
 - Build: Ninja in `build/`, toolchain under `%USERPROFILE%\.pico-sdk` (ninja v1.12.1, cmake v3.31.5,
   arm 14_2_Rel1). Flash: `picotool load -f -x build/donut_melt.uf2` (picotool 2.2.0-a4) reboots a
   running board; booting sends only zero throttle, so it's safe with ESCs powered (wheels up).
