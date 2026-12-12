@@ -47,8 +47,7 @@ within each section. Details live in the commit messages and the comments next t
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
 Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Boards 1 and 3 are flashed with `5b11ab0` (not yet the CH9 boost or the interrupt timestamps);
-board 2 with the `dual-core` core 1 build (bench variant with `LOOP_PROFILE_DIAGNOSTICS` on).
+Boards 1, 2 and 3 are flashed with `dual-core` at `3860471` (2026-12-12, see Boards).
 
 ## Dual core (dual-core branch)
 
@@ -106,9 +105,9 @@ time while spinning (from how late the 10 ms log records land): Nov 14 ~30 µs t
 
 | Board | Accel offsets | Flashed with |
 |---|---|---|
-| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4) | measured with `z` | `dual-core` at `1838569` (`BOARD_ID 1`, `BOT_3LB`), flashed 2026-12-11: link ~990 Hz, LQ 100%, 0 I2C errors |
-| 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` core 1 build (`BOARD_ID 2`, `BOT_3LB`); harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
-| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `1838569` (`BOARD_ID 3`, `BOT_1LB`), flashed 2026-12-11: link ~990 Hz, LQ 100%, 0 I2C errors. Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
+| 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` at `3860471` (`BOARD_ID 1`, `BOT_3LB`, learnt traction ratio), flashed 2026-12-12: 0 I2C errors, ratio at its 2.70 start, receiver talking but radio link not rechecked (LQ 0%) |
+| 2 (in a beetle harness with Tekko32s / 6S, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` at `3860471` (`BOARD_ID 2`, `BOT_3LB`, learnt traction ratio), flashed 2026-12-12: link ~990 Hz, LQ 100%, 0 I2C errors, ratio at its 2.70 start; harness checked wheels up 2026-12-09 (tank, CH9 boost, melty). Its ESCs' LEDs differ (one red, one blue-green) but both arm and drive normally |
+| 3 (in the 1lb bot, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `3860471` (`BOARD_ID 3`, `BOT_1LB`, learnt traction ratio), flashed 2026-12-12: 0 I2C errors, ratio at its 1.90 start, radio link not rechecked (no link during the check). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
 `BOARD_ID` in `donut_3lb_config.h` selects the offsets and `BOT` the bot's own settings: **set both
@@ -172,7 +171,7 @@ an arm during the save is ignored, boot reason logged correctly. Not yet driven 
 
 ## Traction control
 
-- **Ratio learnt on the bot (`TC_RATIO_LEARN`, 2026-12-11, not yet flashed or spun)**: 10th
+- **Ratio learnt on the bot (`TC_RATIO_LEARN`, 2026-12-11; flashed on boards 1, 2 and 3 2026-12-12, not yet spun)**: 10th
   percentile of motor rpm / accel rpm over ~1 s windows of steady spinning (>= 800 rpm, slope
   < 250 rpm/s, applied throttle >= 15%); each window moves the ratio 30% of the way, at most +1% /
   -3% (slow up: pushing a wall looks like a higher ratio). Bounds 2.30-2.95 (3lb), 1.50-2.35 (1lb:
