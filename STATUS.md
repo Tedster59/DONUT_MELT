@@ -131,9 +131,10 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
   failsafe, LQ >= 96%, lowest 21.6 V at ~2400 rpm. Translation not tested.
   - Heading: never locked on the bot. Only one usable spin-up (44.6-46.8 s): old code 0%, now 69% (1 of 40 replays
     failed to lock). Encouraging for the 3lb, but 2 s of data.
-  - **Open:** from 49.5 to 60 s, both motors still working and the stick mostly at 80-100%, the bot stayed under ~550 rpm
+  - Pinned: from 49.5 to 60 s, both motors still working and the stick mostly at 80-100%, the bot stayed under ~550 rpm
     with traction control capping at 5-15% (slip over the 18% target, wheels at ~500-650 bot rpm). The same
-    settings had spun it to ~2500 rpm in ~2.5 s before the 46.3 and 49.2 s hits. Cause unknown (pinned, upside down, wheel damage?).
+    settings had spun it to ~2500 rpm in ~2.5 s before the 46.3 and 49.2 s hits. The driver was being corralled and pinned then, so this is not
+    evidence of a traction control fault.
 - **Boards 1 and 2 don't have this yet.** Replay the 3lb logs first (on the other computer):
   `python tools/c_replay/replay.py <log>.csv --against 13335b5`.
 
