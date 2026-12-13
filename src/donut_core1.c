@@ -29,6 +29,7 @@ static uint16_t fixed_m1 = 0, fixed_m2 = 0;
 static bool published_spinning = false;
 
 static volatile bool running = false;
+static volatile uint8_t motors_enabled = MOTORS_BOTH;
 static volatile uint32_t heartbeat = 0;
 static volatile bool stale_cut_pending = false;
 static volatile bool stale_cut_was_driving = false;
@@ -63,6 +64,10 @@ void core1_get_fixed(uint16_t* m1, uint16_t* m2, bool* spinning) {
     if (m1) *m1 = fixed_m1;
     if (m2) *m2 = fixed_m2;
     if (spinning) *spinning = published_spinning;
+}
+
+void core1_set_motors_enabled(uint8_t motors) {
+    motors_enabled = motors;
 }
 
 bool core1_running(void) {
@@ -205,7 +210,8 @@ static void __not_in_flash_func(core1_main)(void) {
                 m1 = p.m1;
                 m2 = p.m2;
             }
-            motor_send_frames(m1, m2);
+            uint8_t enabled = motors_enabled;
+            motor_send_frames((enabled & 1) ? m1 : 0, (enabled & 2) ? m2 : 0);
         }
         PROF_STOP(PROF_CORE1);
     }

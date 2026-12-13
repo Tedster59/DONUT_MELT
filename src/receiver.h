@@ -15,7 +15,7 @@ typedef enum {
     SWITCH_F,
     MOMENTARY_CH9,        // CH9: TX12 momentary button, hold = tank mode with no throttle caps (TANK_BUTTON_CHANNEL)
     RPM_CURVE_SAVE_SWITCH, // CH10: TX12 momentary button, saves an RPM correction curve point (hold while killed to clear)
-    CHANNEL_11,           // CH11: unused
+    CHANNEL_11,           // CH11: 3-position switch, both motors / motor 1 only / motor 2 only (MOTOR_SELECT_CHANNEL)
     SLIDER_CH12           // CH12: TX12 S1 slider, traction control slip target (TC_SLIP_KNOB)
 } Channel;
 

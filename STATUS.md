@@ -162,6 +162,17 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
     22.9-28.3 s (the offline reference is unsure there too); the older match logs score about the same.
     **Not yet spun on a bot.** It can still flip right after the bot catches on the floor.
 
+- **Third 1lb match, board 2 at `80b47e7` (`board2_1lb_match3.csv`, last 34 s of 59 s):** the right motor's bearing
+  broke up. No restart, 15.5-15.75 V, good link. Motor 2 fell from ~3000 rpm to a stop at 27.0 s. Melty at 51.3 s
+  (throttle up to 89%): motor 2 stayed still, motor 1 spun its wheel without turning the bot, so traction control
+  held the throttle near its 5% minimum. The S1 slider was at the bottom (5% slip target, the strictest).
+  - The LED's fast blink then was most likely the heading light, not a restart: the accelerometers read ~330 rpm
+    at rest, so in melty with throttle up it flashes ~5.5 times a second. The 3lb's "resets" below may be the same.
+  - Added: motor select on CH11 (`MOTOR_SELECT_CHANNEL`), 3-position switch C on the transmitter: middle = both,
+    up = motor 1 only, down = motor 2 only; traction control is off while only one is selected. Checked on the PC,
+    not on a bot. It can't help much if the dead wheel is jammed: it drags as hard as the other one pushes.
+  - The heading fix wasn't tested: the bot never spun fast enough.
+
 ## 3lb resets with CH9 (2026-12-12, board 1)
 
 The board restarted (fast LED blink) when CH9's uncapped tank mode was used. A motor was locked at the time: the
@@ -177,7 +188,7 @@ tank driving after it: 24.25 V, 7 A at most, no restart.
 | Board | Accel offsets | Flashed with |
 |---|---|---|
 | 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` with the heading belief tracker and tank ramp (`BOARD_ID 1`, `BOT_3LB`), flashed 2026-12-12: 0 I2C errors, ratio at its 2.70 start, radio link not rechecked (transmitter off), not driven yet on this build |
-| 2 (**now in the 1lb bot**, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` with the heading belief tracker, jumps only after a hit, and the tank ramp (`BOARD_ID 2`, `BOT_1LB`), flashed 2026-12-12 after its second 1lb match: radio link not rechecked (transmitter off), not spun yet on this build |
+| 2 (**now in the 1lb bot**, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` with the heading belief tracker, jumps only after a hit, the tank ramp and the CH11 motor select (`BOARD_ID 2`, `BOT_1LB`), flashed 2026-12-12 after its third 1lb match: not spun yet on this build; right motor's bearing broken |
 | 3 (out of the 1lb bot, spare once its receiver is replaced, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `ccb4335` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, CH9 tank button, not driven yet. **Receiver faulty, do not run until it is replaced (2026-12-12):** a wiggle test on USB cut the link for ~5 s, then the signal fell from -27 to -80..-88 dBm and stayed there after a power cycle; board 2 in a similar spot reads -28, so it is not the transmitter (likely the ceramic antenna, its joint or the radio). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 

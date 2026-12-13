@@ -131,7 +131,7 @@ static bool telemetry_fresh(motor_telemetry_t* m1, motor_telemetry_t* m2) {
 
 // state when not limiting: what traction control would do if the throttle were applied now
 static uint8_t idle_state(bool telemetry_ok) {
-    if (!enabled) {
+    if (!enabled || donut_motors_selected() != MOTORS_BOTH) {
         return TC_STATE_OFF;
     } else if (!(ratio > 0)) {
         return TC_STATE_UNCALIBRATED;
@@ -321,7 +321,7 @@ double traction_limit_throttle(double throttle) {
     #ifdef TC_RATIO_LEARN
         // steady spinning only: the slope is how far the filtered rpm runs ahead of a slower filter
         // of it. Skips the first half second of a spin-up while the slow filter settles.
-        if (TC_MOTOR_RPM_PER_BOT_RPM > 0 && telemetry_ok && accel_trusted && !fresh_start &&
+        if (TC_MOTOR_RPM_PER_BOT_RPM > 0 && telemetry_ok && donut_motors_selected() == MOTORS_BOTH && accel_trusted && !fresh_start &&
             now - launch_start_us >= 2 * TC_RATIO_LEARN_SLOW_TAU_US &&
             now - learn_last_us >= TC_RATIO_LEARN_INTERVAL_US) {
             learn_last_us = now;

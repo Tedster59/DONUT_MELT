@@ -42,6 +42,9 @@ bool core1_running(void);
 void core1_set_fixed(uint16_t m1, uint16_t m2);
 // Core 0, melty: core 1 times both motors and the heading LED from this plan until the next one.
 void core1_set_spin(const spin_plan_t* plan);
+// Core 0: which motors may run (bit 0 = motor 1, bit 1 = motor 2); the others get zero throttle,
+// whatever the plan says.
+void core1_set_motors_enabled(uint8_t motors);
 // The last fixed throttles core 0 published, and whether a spin plan has replaced them.
 void core1_get_fixed(uint16_t* m1, uint16_t* m2, bool* spinning);
 

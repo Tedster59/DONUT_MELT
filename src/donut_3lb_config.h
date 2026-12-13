@@ -147,6 +147,14 @@
 #define TANK_BUTTON_SLOW_READS 8 // fills the rpm smoothing window (RPM_WINDOW_SIZE), 16 ms in total
 #define TANK_BUTTON_READ_US 2000
 
+// Motor select, for fighting on with one dead motor: a 3-position switch on this channel. Middle (or
+// unassigned) = both motors, low (172) = motor 1 only, high (1811) = motor 2 only, in melty and tank.
+// The other motor gets zero throttle, and traction control is off: with one wheel pushing and the
+// other one dragging it took the bot not turning for wheelspin and held the throttle at
+// TC_MIN_CEILING (board2_1lb_match3.csv). The stick ramp (THROTTLE_PC_P) limits the throttle instead.
+#define MOTOR_SELECT_CHANNEL CHANNEL_11
+#define MOTOR_SELECT_DEBOUNCE_MS 50
+
 // Battery warning (donut_battery.h): voltage from the ESCs' extended DShot telemetry.
 // Warning only (transmitter sensor + log), never limits the bot. The voltage is smoothed over a
 // few seconds so spin-up sag doesn't trip it. Warns at 3.5 V/cell (6S 21.0 V, 4S 14.0 V).

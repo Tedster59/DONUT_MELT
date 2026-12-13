@@ -18,6 +18,10 @@ bool donut_is_tank_button_held(void);
 // the drive mode switch alone, ignoring the tank button
 bool donut_is_tank_switch_on(void);
 
+// which motors may run (MOTOR_SELECT_CHANNEL, debounced): bit 0 = motor 1, bit 1 = motor 2
+#define MOTORS_BOTH 3
+uint8_t donut_motors_selected(void);
+
 uint8_t donut_should_spin_clockwise();
 
 // Call after anything that blocked the main loop (flash writes, the USB dump, 'z'): the receiver

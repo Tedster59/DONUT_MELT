@@ -65,6 +65,10 @@ static accelerometer_t accel_2 = {
         return false;
     }
 
+    uint8_t donut_motors_selected(void) {
+        return MOTORS_BOTH;
+    }
+
     uint8_t donut_should_spin_clockwise() {
         return 0;
     }
@@ -140,6 +144,34 @@ static accelerometer_t accel_2 = {
                 agreed_us = now;
             }
         #endif
+    }
+
+    // Debounced, and kept as it was while the bot is failsafed
+    static uint8_t motors_selected = MOTORS_BOTH;
+
+    static void motor_select_update() {
+        #ifdef MOTOR_SELECT_CHANNEL
+            static uint64_t agreed_us = 0; // when the raw reading last matched motors_selected
+            uint64_t now = time_us_64();
+            uint16_t ch = receiver_get_channel(MOTOR_SELECT_CHANNEL);
+            uint8_t raw = MOTORS_BOTH;
+            if (ch > RECEIVER_MIDDLEST_CHANNEL_VALUE + 400) {
+                raw = 2;
+            } else if (ch > 0 && ch < RECEIVER_MIDDLEST_CHANNEL_VALUE - 400) { // 0 = no frame yet
+                raw = 1;
+            }
+            if (bot_state.is_failsafed || raw == motors_selected) {
+                agreed_us = now;
+            } else if (now - agreed_us >= (uint64_t)MOTOR_SELECT_DEBOUNCE_MS * 1000) {
+                motors_selected = raw;
+                agreed_us = now;
+                core1_set_motors_enabled(motors_selected);
+            }
+        #endif
+    }
+
+    uint8_t donut_motors_selected(void) {
+        return motors_selected;
     }
 
     bool donut_is_tank_button_held(void) {
@@ -347,6 +379,7 @@ void always() {
         PROF_STOP(PROF_RECEIVER);
         killswitch_update();
         tank_button_update();
+        motor_select_update();
         input_lockout_update();
         PROF_START(PROF_RSSI_RPM);
         rssi_rpm_update();
