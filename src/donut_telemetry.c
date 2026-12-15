@@ -229,13 +229,16 @@ void telemetry_output_accel_rest_diagnostics(bool live) {
 
 // this function and send_telemetry work together to switch between different sets of telemetry to send to transmitter 
 uint8_t get_telemetry_state() {
-    if (receiver_get_channel(SWITCH_F) >= RECEIVER_HIGHEST_CHANNEL_VALUE){
-        return TELEMETRY_MOTOR1;
-    } else if (receiver_get_channel(SWITCH_F) <= RECEIVER_LOWEST_CHANNEL_VALUE){
-        return TELEMETRY_MAIN;
-    } else {
+    #ifdef TELEMETRY_PAGE_CHANNEL
+        if (receiver_get_channel(TELEMETRY_PAGE_CHANNEL) >= RECEIVER_HIGHEST_CHANNEL_VALUE){
+            return TELEMETRY_MOTOR1;
+        } else if (receiver_get_channel(TELEMETRY_PAGE_CHANNEL) <= RECEIVER_LOWEST_CHANNEL_VALUE){
+            return TELEMETRY_MAIN;
+        }
         return TELEMETRY_MOTOR2;
-    }
+    #else
+        return TELEMETRY_PAGE;
+    #endif
 }
 
 void telemetry_send_telemetry(bot_state_t* bot_state) {
@@ -250,7 +253,7 @@ void telemetry_send_telemetry(bot_state_t* bot_state) {
 
             #ifdef DONUT_3LB_CONFIG
             {
-                // RSSI page (SWITCH_F high), shown in the battery sensor fields:
+                // RSSI page (TELEMETRY_MOTOR1), shown in the battery sensor fields:
                 //   Volt = RSSI state: 0.0 unlocked (on accel), 1.0 locked in shadow mode, 2.0 locked and driving,
                 //          3.0 RSSI heading tracker locked, 4.0 holding through rejected updates
                 //          (RSSI_HEADING; steering only with RSSI_HEADING_DRIVE)
@@ -280,10 +283,11 @@ void telemetry_send_telemetry(bot_state_t* bot_state) {
             // drive mode decimal = traction control state (TC_STATE_*): 1.3 = melty, traction control watching
             #ifdef TC_SLIP_KNOB
                 // Curr = slip target in % (Curr is sent in 0.1 A, so 300 shows as 30.0 = 30%)
+                // Fuel = motors selected (MOTOR_SELECT_CHANNEL): 3 = both, 1 or 2 = only that motor
                 receiver_send_telemetry(donut_get_curr_drive_mode()*10 + traction_state(),
-                    (uint16_t)(traction_target_slip() * 1000.0 + 0.5), bot_state->max_rpm, 2);
+                    (uint16_t)(traction_target_slip() * 1000.0 + 0.5), bot_state->max_rpm, donut_motors_selected());
             #else
-                receiver_send_telemetry(donut_get_curr_drive_mode()*10 + traction_state(),donut_is_killswitch_active()*10,bot_state->max_rpm,2);
+                receiver_send_telemetry(donut_get_curr_drive_mode()*10 + traction_state(),donut_is_killswitch_active()*10,bot_state->max_rpm,donut_motors_selected());
             #endif
             break;
         case TELEMETRY_MAIN:

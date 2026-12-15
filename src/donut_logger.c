@@ -2,17 +2,26 @@
 
 #ifdef USE_FLASH_LOGGER
 
+#include <stdlib.h>
 #include <string.h>
 #include "donut_flash.h"
 #include "donut_profile.h"
+#include "donut_battery.h"
+#include "donut_drive.h"
+#include "donut_rssi_heading.h"
+#include "donut_traction.h"
+#include "motor_driver.h"
+#include "receiver.h"
 #if PICO_RP2350
     #include "hardware/structs/powman.h"
 #endif
 
 #define LOG_MAGIC 0x474F4C44u // "DLOG"
-#define LOG_VERSION 4 // v2: failsafe event list after the header (v1 logs still dump, without events)
+#define LOG_VERSION 5 // v2: failsafe event list after the header (v1 logs still dump, without events)
                       // v3: events gain a ch5 field (v2 events still dump, with ch5 blank)
                       // v4: one 'M' record holds both motors (v3 had one 'M' record per motor)
+                      // v5: two flash slots (header seq), 'r' records hold two link stats samples,
+                      //     summary records (log_summary_t) in their own region after the records
 
 typedef struct __attribute__((packed)) {
     uint32_t t_us;  // microseconds since the run started
@@ -31,7 +40,49 @@ typedef struct {
     uint32_t dropped;      // oldest records overwritten because the RAM buffer filled
     uint32_t event_count;  // v2+
     uint32_t events_dropped;
+    uint32_t seq;          // v5+: counts saves; the slot with the higher one holds the last run
+    uint32_t summary_size; // v5+: bytes per summary record
+    uint32_t summary_count;
+    uint32_t summary_dropped;
 } log_header_t;
+
+// Link stats arrive at ~1 kHz and were over half of all records, so two samples share one 'r'
+// record: t_us = the first sample, a = its RSSI, b = second RSSI | (gap to it in 8 us steps) << 8.
+// Both carry the link quality of the last 'R' record. An 'R' record (one sample with its LQ) is
+// written when the LQ changes, the gap doesn't fit, or LQ_REFRESH_US has passed, so a log whose
+// start was overwritten soon has an LQ again.
+#define RSSI_PAIR_STEP_US 8
+#define RSSI_PAIR_MAX_GAP_US (255 * RSSI_PAIR_STEP_US - RSSI_PAIR_STEP_US / 2)
+#define LQ_REFRESH_US 100000
+
+// Summary of the whole run (well, the last LOGGER_SUMMARY_BYTES of it, ~230 s): one record per
+// LOGGER_SUMMARY_INTERVAL_US, sampled at the 100 Hz status rate, so a match can be followed from the
+// start while the detailed records only hold the end. Extremes over the interval unless noted.
+typedef struct __attribute__((packed)) {
+    uint32_t t_ms;          // end of the interval, since the run started
+    uint16_t rpm_max;       // bot rpm (the accelerometer rpm the drive uses)
+    uint16_t rpm_min;       // hits show up as dips
+    uint16_t drive_rpm;     // rpm the drive used at the end (RSSI or accelerometer)
+    uint16_t m1_rpm;        // ESC rpm, highest
+    uint16_t m2_rpm;
+    uint16_t batt_cv;       // lowest unfiltered battery voltage, 0.01 V (0 = none)
+    uint8_t throttle_pct;   // throttle stick, highest
+    uint8_t ceiling_pct;    // traction control cap, lowest (100 = not capping)
+    int8_t slip_pct;        // traction control slip, highest (-128 = none)
+    uint8_t tc_state;       // TC_STATE_*, highest (4 = it limited at some point)
+    uint8_t i1_a;           // ESC currents, highest (255 = none)
+    uint8_t i2_a;
+    uint8_t esc_temp_c;     // hotter ESC (255 = none)
+    uint8_t lq_min;         // link quality, lowest (255 = no link stats in the interval)
+    uint8_t rssi_worst;     // -dBm, highest (0 = none)
+    uint8_t link_frames;    // link stats frames received (~100 at 1 kHz)
+    uint8_t hd_state;       // RSSI heading state (RSSI_HEADING_*) at the end
+    uint8_t drive_state;    // DRIVE_STATE_* at the end (0 = not live)
+    int8_t stick_x;         // right stick -100..100 (translation / tank), the furthest from centre
+    int8_t stick_y;
+    uint8_t flags;          // bits 0-1 motors selected (3 = both), bit 2 tank button held
+    uint8_t rpm_source;     // RPM_SOURCE_* at the end
+} log_summary_t;
 
 // Failsafe events are kept in their own small list rather than the record ring buffer, so a
 // failsafe early in a long run isn't overwritten by the later records (first_spin.csv lost its
@@ -64,26 +115,53 @@ typedef struct __attribute__((packed)) {
 
 #define LOG_MAX_EVENTS 64
 #define LOG_MAX_EVENTS_DRIVE_STATE 40 // no more 'Y' events past this, so they can't crowd out a failsafe
-#define LOG_EVENTS_OFFSET (LOGGER_FLASH_OFFSET + FLASH_PAGE_SIZE) // rest of the header sector
 
 #define LOG_RECORD_SIZE sizeof(log_record_t)
 #define LOG_MAX_RECORDS (LOGGER_BUF_BYTES / LOG_RECORD_SIZE)
-#define LOG_DATA_REGION_BYTES (((LOGGER_BUF_BYTES) + FLASH_SECTOR_SIZE - 1) / FLASH_SECTOR_SIZE * FLASH_SECTOR_SIZE)
-// layout: one header sector, then the records in chronological order
-#define LOG_HEADER_OFFSET (LOGGER_FLASH_OFFSET)
-#define LOG_DATA_OFFSET (LOGGER_FLASH_OFFSET + FLASH_SECTOR_SIZE)
+#define LOG_SUMMARY_SIZE sizeof(log_summary_t)
+#define LOG_MAX_SUMMARIES (LOGGER_SUMMARY_BYTES / LOG_SUMMARY_SIZE)
+#define ROUND_UP_SECTOR(x) (((x) + FLASH_SECTOR_SIZE - 1) / FLASH_SECTOR_SIZE * FLASH_SECTOR_SIZE)
+#define LOG_DATA_REGION_BYTES ROUND_UP_SECTOR(LOGGER_BUF_BYTES)
+#define LOG_SUMMARY_REGION_BYTES ROUND_UP_SECTOR(LOGGER_SUMMARY_BYTES)
+// Two slots, the newer run overwriting the older one. Each: one header sector (header page, then the
+// events), the records in chronological order, then the summaries in chronological order. Slot 0 is
+// where v1-v4 firmware kept its single log, so a log saved before the update still dumps.
+#define LOG_SLOTS 2
+#define LOG_SLOT_BYTES (FLASH_SECTOR_SIZE + LOG_DATA_REGION_BYTES + LOG_SUMMARY_REGION_BYTES)
+#define LOG_HEADER_OFFSET(slot) (LOGGER_FLASH_OFFSET + (slot) * LOG_SLOT_BYTES)
+#define LOG_EVENTS_OFFSET(slot) (LOG_HEADER_OFFSET(slot) + FLASH_PAGE_SIZE) // rest of the header sector
+#define LOG_DATA_OFFSET(slot) (LOG_HEADER_OFFSET(slot) + FLASH_SECTOR_SIZE)
+#define LOG_SUMMARY_OFFSET(slot) (LOG_DATA_OFFSET(slot) + LOG_DATA_REGION_BYTES)
 
 _Static_assert(sizeof(log_record_t) == 8, "log record must stay 8 bytes");
+_Static_assert(sizeof(log_summary_t) == 32, "summary record must stay 32 bytes");
 _Static_assert(FLASH_PAGE_SIZE % sizeof(log_record_t) == 0, "records must not straddle flash pages");
+_Static_assert(FLASH_PAGE_SIZE % sizeof(log_summary_t) == 0, "summaries must not straddle flash pages");
 _Static_assert(LOGGER_FLASH_OFFSET % FLASH_SECTOR_SIZE == 0, "LOGGER_FLASH_OFFSET must be sector aligned");
 _Static_assert(sizeof(log_header_t) <= FLASH_PAGE_SIZE, "log header must fit in one flash page");
 _Static_assert(FLASH_PAGE_SIZE + LOG_MAX_EVENTS * sizeof(log_event_t) <= FLASH_SECTOR_SIZE, "events must fit in the header sector");
+_Static_assert(LOGGER_FLASH_OFFSET + LOG_SLOTS * LOG_SLOT_BYTES <= PICO_FLASH_SIZE_BYTES, "log slots don't fit in flash");
 
 
 static log_record_t ram_log[LOG_MAX_RECORDS];
 static uint32_t log_head = 0;   // next index to write
 static uint32_t log_count = 0;
 static uint32_t log_dropped = 0;
+
+static log_summary_t ram_summary[LOG_MAX_SUMMARIES];
+static uint32_t summary_head = 0;
+static uint32_t summary_count = 0;
+static uint32_t summary_dropped = 0;
+static log_summary_t summary_acc;      // the interval being gathered
+static bool summary_acc_empty = true;
+static uint64_t last_summary_us = 0;
+
+// link stats packing ('r' records)
+static bool rssi_pending = false;      // a sample waiting for a second one to share its record
+static uint64_t rssi_pending_us = 0;
+static uint8_t rssi_pending_rssi = 0;
+static int16_t logged_lq = -1;         // LQ of the last 'R' record this run (-1 = none yet)
+static uint64_t logged_lq_us = 0;
 
 static bool disabled = false;
 static bool recording = false;
@@ -109,22 +187,57 @@ static uint32_t boot_chip_reset = 0;    // raw POWMAN CHIP_RESET (RP2350), 0 els
 static uint8_t last_lq = 0;
 static uint8_t last_rssi = 0;
 
-static const log_header_t* saved_header(void) {
-    return (const log_header_t*)donut_flash_read_ptr(LOG_HEADER_OFFSET);
+static const log_header_t* saved_header(int slot) {
+    return (const log_header_t*)donut_flash_read_ptr(LOG_HEADER_OFFSET(slot));
 }
 
-static bool saved_log_valid(void) {
-    const log_header_t* h = saved_header();
+static bool saved_log_valid(int slot) {
+    const log_header_t* h = saved_header(slot);
     return h->magic == LOG_MAGIC && h->version >= 1 && h->version <= LOG_VERSION &&
-           h->record_size == LOG_RECORD_SIZE && h->record_count <= LOG_MAX_RECORDS;
+           h->record_size == LOG_RECORD_SIZE && h->record_count <= LOG_MAX_RECORDS &&
+           (slot == 0 || h->version >= 5); // only v5+ firmware writes slot 1
 }
 
-static uint32_t saved_event_count(void) {
-    const log_header_t* h = saved_header();
+static uint32_t saved_seq(int slot) {
+    const log_header_t* h = saved_header(slot);
+    return h->version >= 5 ? h->seq : 0; // a v1-v4 log is older than anything v5 saves
+}
+
+static uint32_t saved_event_count(int slot) {
+    const log_header_t* h = saved_header(slot);
     if (h->version < 2 || h->event_count > LOG_MAX_EVENTS) {
         return 0; // v1 logs have no event list (and the field reads as erased flash)
     }
     return h->event_count;
+}
+
+static uint32_t saved_summary_count(int slot) {
+    const log_header_t* h = saved_header(slot);
+    if (h->version < 5 || h->summary_size != LOG_SUMMARY_SIZE || h->summary_count > LOG_MAX_SUMMARIES) {
+        return 0;
+    }
+    return h->summary_count;
+}
+
+// slot holding the last saved run (-1 = none), and the run before it (-1 = none)
+static int latest_slot(void) {
+    int best = -1;
+    for (int s = 0; s < LOG_SLOTS; s++) {
+        if (saved_log_valid(s) && (best < 0 || saved_seq(s) > saved_seq(best))) {
+            best = s;
+        }
+    }
+    return best;
+}
+
+static int previous_slot(void) {
+    int latest = latest_slot();
+    for (int s = 0; s < LOG_SLOTS; s++) {
+        if (s != latest && saved_log_valid(s)) {
+            return s;
+        }
+    }
+    return -1;
 }
 
 static void push_event(uint64_t now_us, char kind, uint8_t reasons, uint32_t value_us, uint16_t ch5) {
@@ -165,7 +278,9 @@ static void push_record(uint64_t now_us, char kind, uint8_t a, uint16_t b) {
     } else {
         log_count++;
     }
-    ram_log[log_head] = (log_record_t){ .t_us = (uint32_t)(now_us - run_start_us), .kind = kind, .a = a, .b = b };
+    // (a link stats sample stamped in the UART interrupt can be a little older than the run's start)
+    uint32_t t_us = now_us > run_start_us ? (uint32_t)(now_us - run_start_us) : 0;
+    ram_log[log_head] = (log_record_t){ .t_us = t_us, .kind = kind, .a = a, .b = b };
     log_head = (log_head + 1) % LOG_MAX_RECORDS;
     have_unsaved = true;
 }
@@ -179,7 +294,7 @@ void logger_log_record(char kind, uint8_t a, uint16_t b) {
 
 void logger_init(void) {
     // never let the log region overlap the program image
-    if (!donut_flash_region_safe(LOGGER_FLASH_OFFSET, FLASH_SECTOR_SIZE + LOG_DATA_REGION_BYTES)) {
+    if (!donut_flash_region_safe(LOGGER_FLASH_OFFSET, LOG_SLOTS * LOG_SLOT_BYTES)) {
         disabled = true;
         printf("LOGGER disabled: firmware overlaps LOGGER_FLASH_OFFSET\n");
     }
@@ -216,49 +331,104 @@ void logger_init(void) {
     }
 }
 
+// the sample waiting for a partner goes out on its own
+static void flush_rssi_pending(void) {
+    if (rssi_pending) {
+        rssi_pending = false;
+        push_record(rssi_pending_us, 'R', rssi_pending_rssi, (uint16_t)logged_lq);
+    }
+}
+
 void logger_log_rssi(uint64_t timestamp_us, uint8_t rssi, uint8_t link_quality) {
     last_lq = link_quality;
     last_rssi = rssi;
-    push_record(timestamp_us, 'R', rssi, link_quality);
+    if (disabled || !recording) {
+        return;
+    }
+
+    // summary: link health over the interval
+    summary_acc.link_frames += summary_acc.link_frames < 255;
+    if (link_quality < summary_acc.lq_min) summary_acc.lq_min = link_quality;
+    if (rssi > summary_acc.rssi_worst) summary_acc.rssi_worst = rssi;
+
+    if (link_quality != logged_lq || timestamp_us - logged_lq_us >= LQ_REFRESH_US) {
+        flush_rssi_pending();
+        logged_lq = link_quality;
+        logged_lq_us = timestamp_us;
+        push_record(timestamp_us, 'R', rssi, link_quality);
+        return;
+    }
+    if (rssi_pending) {
+        uint64_t gap = timestamp_us - rssi_pending_us;
+        if (timestamp_us >= rssi_pending_us && gap <= RSSI_PAIR_MAX_GAP_US) {
+            uint16_t steps = (uint16_t)((gap + RSSI_PAIR_STEP_US / 2) / RSSI_PAIR_STEP_US);
+            push_record(rssi_pending_us, 'r', rssi_pending_rssi, (uint16_t)(rssi | (steps << 8)));
+            rssi_pending = false;
+            return;
+        }
+        flush_rssi_pending();
+    }
+    rssi_pending = true;
+    rssi_pending_us = timestamp_us;
+    rssi_pending_rssi = rssi;
 }
 
 // ---------- flash ----------
 // (donut_flash.c) Erasing/programming stalls the loop (~50ms per 4KB sector), so this only ever
 // runs while killed; the watchdog is fed before every sector erase.
 
+// a RAM ring (count entries of size bytes, oldest first) into erased flash at offset
+static void program_ring(uint32_t offset, const uint8_t* ring, uint32_t size, uint32_t max, uint32_t head, uint32_t count) {
+    uint8_t page[FLASH_PAGE_SIZE];
+    const uint32_t per_page = FLASH_PAGE_SIZE / size;
+    uint32_t oldest = (head + max - count) % max;
+    for (uint32_t first = 0; first < count; first += per_page) {
+        memset(page, 0xFF, sizeof(page));
+        for (uint32_t j = 0; j < per_page && first + j < count; j++) {
+            memcpy(page + j * size, ring + ((oldest + first + j) % max) * size, size);
+        }
+        donut_flash_program_page(offset + first * size, page);
+        if ((first / per_page) % 16 == 0) {
+            watchdog_update();
+        }
+    }
+}
+
+static void erase_bytes(uint32_t offset, uint32_t bytes) {
+    for (uint32_t off = 0; off < bytes; off += FLASH_SECTOR_SIZE) {
+        donut_flash_erase_sector(offset + off);
+    }
+}
+
 static void save_to_flash(void) {
     uint64_t start_us = time_us_64();
     led_set_and_update_state(1); // solid LED while saving
 
-    uint32_t data_bytes = log_count * LOG_RECORD_SIZE;
-    uint32_t erase_bytes = (data_bytes + FLASH_SECTOR_SIZE - 1) / FLASH_SECTOR_SIZE * FLASH_SECTOR_SIZE;
-
-    // the header is erased first and written last, so a power cut mid-save leaves no valid log
-    donut_flash_erase_sector(LOG_HEADER_OFFSET);
-    for (uint32_t off = 0; off < erase_bytes; off += FLASH_SECTOR_SIZE) {
-        donut_flash_erase_sector(LOG_DATA_OFFSET + off);
+    // over the older of the two runs (or an empty slot), keeping the last one
+    int latest = latest_slot();
+    int slot = 0;
+    if (latest >= 0) {
+        slot = (latest + 1) % LOG_SLOTS;
     }
+    uint32_t seq = latest >= 0 ? saved_seq(latest) + 1 : 1;
 
-    uint8_t page[FLASH_PAGE_SIZE];
-    const uint32_t records_per_page = FLASH_PAGE_SIZE / LOG_RECORD_SIZE;
-    uint32_t oldest = (log_head + LOG_MAX_RECORDS - log_count) % LOG_MAX_RECORDS;
-    for (uint32_t first = 0; first < log_count; first += records_per_page) {
-        memset(page, 0xFF, sizeof(page));
-        for (uint32_t j = 0; j < records_per_page && first + j < log_count; j++) {
-            memcpy(page + j * LOG_RECORD_SIZE, &ram_log[(oldest + first + j) % LOG_MAX_RECORDS], LOG_RECORD_SIZE);
-        }
-        donut_flash_program_page(LOG_DATA_OFFSET + first * LOG_RECORD_SIZE, page);
-        if ((first / records_per_page) % 16 == 0) {
-            watchdog_update();
-        }
-    }
+    // the header is erased first and written last, so a power cut mid-save leaves no valid log in
+    // this slot (and the other slot's run is untouched)
+    donut_flash_erase_sector(LOG_HEADER_OFFSET(slot));
+    erase_bytes(LOG_DATA_OFFSET(slot), ROUND_UP_SECTOR(log_count * LOG_RECORD_SIZE));
+    erase_bytes(LOG_SUMMARY_OFFSET(slot), ROUND_UP_SECTOR(summary_count * LOG_SUMMARY_SIZE));
+
+    program_ring(LOG_DATA_OFFSET(slot), (const uint8_t*)ram_log, LOG_RECORD_SIZE, LOG_MAX_RECORDS, log_head, log_count);
+    program_ring(LOG_SUMMARY_OFFSET(slot), (const uint8_t*)ram_summary, LOG_SUMMARY_SIZE, LOG_MAX_SUMMARIES,
+        summary_head, summary_count);
 
     // events go in the rest of the header sector (erased above with the header)
+    uint8_t page[FLASH_PAGE_SIZE];
     for (uint32_t off = 0; off < event_count * sizeof(log_event_t); off += FLASH_PAGE_SIZE) {
         memset(page, 0xFF, sizeof(page));
         uint32_t n = event_count * sizeof(log_event_t) - off;
         memcpy(page, (const uint8_t*)events + off, n < FLASH_PAGE_SIZE ? n : FLASH_PAGE_SIZE);
-        donut_flash_program_page(LOG_EVENTS_OFFSET + off, page);
+        donut_flash_program_page(LOG_EVENTS_OFFSET(slot) + off, page);
     }
 
     log_header_t header = {
@@ -269,14 +439,19 @@ static void save_to_flash(void) {
         .dropped = log_dropped,
         .event_count = event_count,
         .events_dropped = events_dropped,
+        .seq = seq,
+        .summary_size = LOG_SUMMARY_SIZE,
+        .summary_count = summary_count,
+        .summary_dropped = summary_dropped,
     };
     memset(page, 0xFF, sizeof(page));
     memcpy(page, &header, sizeof(header));
-    donut_flash_program_page(LOG_HEADER_OFFSET, page);
+    donut_flash_program_page(LOG_HEADER_OFFSET(slot), page);
 
     have_unsaved = false;
-    printf("LOGGER saved %lu records (%lu dropped), %lu events in %lu ms\n",
-        (unsigned long)log_count, (unsigned long)log_dropped, (unsigned long)event_count,
+    printf("LOGGER saved run %lu to slot %d: %lu records (%lu dropped), %lu summaries (%lu dropped), %lu events in %lu ms\n",
+        (unsigned long)seq, slot, (unsigned long)log_count, (unsigned long)log_dropped,
+        (unsigned long)summary_count, (unsigned long)summary_dropped, (unsigned long)event_count,
         (unsigned long)((time_us_64() - start_us) / 1000));
 }
 
@@ -284,20 +459,31 @@ static void save_to_flash(void) {
 
 #define TC_COLS ",,,,,,,,,,,,,,,,," // the 9 traction control + 4 RSSI heading + 2 battery + 2 current columns, empty
 
-static void dump_saved_log(void) {
-    if (!saved_log_valid()) {
+static void dump_saved_log(int slot) {
+    if (slot < 0 || !saved_log_valid(slot)) {
         printf("LOGGER no saved run\n");
         return;
     }
-    const log_header_t* h = saved_header();
-    const log_record_t* records = (const log_record_t*)donut_flash_read_ptr(LOG_DATA_OFFSET);
+    const log_header_t* h = saved_header(slot);
+    const log_record_t* records = (const log_record_t*)donut_flash_read_ptr(LOG_DATA_OFFSET(slot));
 
-    uint32_t n_events = saved_event_count();
-    const uint8_t* ev_base = (const uint8_t*)donut_flash_read_ptr(LOG_EVENTS_OFFSET);
+    uint32_t n_events = saved_event_count(slot);
+    const uint8_t* ev_base = (const uint8_t*)donut_flash_read_ptr(LOG_EVENTS_OFFSET(slot));
+    uint32_t n_summaries = saved_summary_count(slot);
 
-    printf("# DONUT_LOG v%lu records=%lu dropped=%lu events=%lu events_dropped=%lu\n",
+    printf("# DONUT_LOG v%lu records=%lu dropped=%lu events=%lu events_dropped=%lu run=%lu summaries=%lu\n",
         (unsigned long)h->version, (unsigned long)h->record_count, (unsigned long)h->dropped,
-        (unsigned long)n_events, (unsigned long)(h->version >= 2 ? h->events_dropped : 0));
+        (unsigned long)n_events, (unsigned long)(h->version >= 2 ? h->events_dropped : 0),
+        (unsigned long)saved_seq(slot), (unsigned long)n_summaries);
+
+    // LQ for the packed link stats ('r') before the first 'R' record (its start was overwritten)
+    uint8_t lq = 0;
+    for (uint32_t i = 0; i < h->record_count; i++) {
+        if (records[i].kind == 'R') {
+            lq = (uint8_t)records[i].b;
+            break;
+        }
+    }
     // 32 columns; every row prints all of them (TC_COLS = the traction control, heading, battery and current columns left empty)
     // (prof_section / prof_max_us and tc_ratio come last; only 'Q' and 'N' rows fill them, other rows
     // stop at esc_i2_a and CSV readers treat the missing ones as empty)
@@ -305,7 +491,16 @@ static void dump_saved_log(void) {
     for (uint32_t i = 0; i < h->record_count; i++) {
         const log_record_t* r = &records[i];
         switch (r->kind) {
-            case 'R': printf("R,%lu,%u,%u,,,,,,,,,,," TC_COLS "\n", (unsigned long)r->t_us, r->a, r->b); break;
+            case 'R':
+                lq = (uint8_t)r->b;
+                printf("R,%lu,%u,%u,,,,,,,,,,," TC_COLS "\n", (unsigned long)r->t_us, r->a, r->b);
+                break;
+            case 'r':
+                // two link stats samples (see RSSI_PAIR_STEP_US), printed as the two 'R' rows they were
+                printf("R,%lu,%u,%u,,,,,,,,,,," TC_COLS "\n", (unsigned long)r->t_us, r->a, lq);
+                printf("R,%lu,%u,%u,,,,,,,,,,," TC_COLS "\n",
+                    (unsigned long)(r->t_us + (uint32_t)(r->b >> 8) * RSSI_PAIR_STEP_US), r->b & 0xFF, lq);
+                break;
             case 'A': printf("A,%lu,,,%u,%u,,,,,,,,," TC_COLS "\n", (unsigned long)r->t_us, r->a, r->b); break;
             case 'P': printf("P,%lu,,,,,%u,%.2f,,,,,,," TC_COLS "\n", (unsigned long)r->t_us, r->b, r->a / 100.0f); break;
             case 'D': printf("D,%lu,,,,,,,%u,%u,,,,," TC_COLS "\n", (unsigned long)r->t_us, r->a, r->b); break;
@@ -389,26 +584,67 @@ static void dump_saved_log(void) {
         printf(TC_COLS "\n");
     }
     printf("# END\n");
+
+    // the summary of the run (log_summary_t), after the end marker so older dump tools stop before it
+    if (n_summaries > 0) {
+        const log_summary_t* sum = (const log_summary_t*)donut_flash_read_ptr(LOG_SUMMARY_OFFSET(slot));
+        printf("# SUMMARY records=%lu dropped=%lu interval_ms=%lu\n", (unsigned long)n_summaries,
+            (unsigned long)h->summary_dropped, (unsigned long)(LOGGER_SUMMARY_INTERVAL_US / 1000));
+        printf("t_s,rpm_max,rpm_min,drive_rpm,rpm_source,m1_rpm,m2_rpm,batt_v,throttle_pct,tc_ceiling,tc_slip,tc_state,"
+               "esc_i1_a,esc_i2_a,esc_temp_c,lq_min,rssi_worst,link_frames,hd_state,drive_state,stick_x,stick_y,motors,tank_button\n");
+        for (uint32_t i = 0; i < n_summaries; i++) {
+            log_summary_t m;
+            memcpy(&m, &sum[i], sizeof(m));
+            printf("%.1f,%u,%u,%u,%u,%u,%u,", m.t_ms / 1000.0f, m.rpm_max, m.rpm_min, m.drive_rpm, m.rpm_source,
+                m.m1_rpm, m.m2_rpm);
+            if (m.batt_cv) printf("%.2f", m.batt_cv / 100.0f);
+            printf(",%u,%.2f,", m.throttle_pct, m.ceiling_pct / 100.0f);
+            if (m.slip_pct != INT8_MIN) printf("%.2f", m.slip_pct / 100.0f);
+            printf(",%u,", m.tc_state);
+            if (m.i1_a != 255) printf("%u", m.i1_a);
+            printf(",");
+            if (m.i2_a != 255) printf("%u", m.i2_a);
+            printf(",");
+            if (m.esc_temp_c != 255) printf("%u", m.esc_temp_c);
+            printf(",");
+            if (m.lq_min != 255) printf("%u", m.lq_min);
+            printf(",");
+            if (m.rssi_worst) printf("%u", m.rssi_worst);
+            printf(",%u,%u,%u,%d,%d,%u,%u\n", m.link_frames, m.hd_state, m.drive_state, m.stick_x, m.stick_y,
+                m.flags & 3, (m.flags >> 2) & 1);
+            watchdog_update();
+        }
+        printf("# SUMMARY END\n");
+    }
 }
 
 static void print_status(void) {
-    printf("LOGGER RAM: %lu records (%lu dropped), %lu events, %s | flash: ",
-        (unsigned long)log_count, (unsigned long)log_dropped, (unsigned long)event_count,
-        have_unsaved ? "unsaved" : "saved");
-    if (saved_log_valid()) {
-        printf("%lu records, %lu events\n", (unsigned long)saved_header()->record_count, (unsigned long)saved_event_count());
-    } else {
-        printf("empty\n");
+    printf("LOGGER RAM: %lu records (%lu dropped), %lu summaries, %lu events, %s\n",
+        (unsigned long)log_count, (unsigned long)log_dropped, (unsigned long)summary_count,
+        (unsigned long)event_count, have_unsaved ? "unsaved" : "saved");
+    int latest = latest_slot();
+    for (int s = 0; s < LOG_SLOTS; s++) {
+        if (saved_log_valid(s)) {
+            printf("LOGGER flash slot %d: run %lu (%s), %lu records, %lu summaries, %lu events\n", s,
+                (unsigned long)saved_seq(s), s == latest ? "last, d" : "previous, p",
+                (unsigned long)saved_header(s)->record_count, (unsigned long)saved_summary_count(s),
+                (unsigned long)saved_event_count(s));
+        } else {
+            printf("LOGGER flash slot %d: empty\n", s);
+        }
     }
 }
 
 static void handle_serial_command(void) {
     int c = getchar_timeout_us(0);
     switch (c) {
-        case 'd': dump_saved_log(); donut_note_loop_blocked(); break;
+        case 'd': dump_saved_log(latest_slot()); donut_note_loop_blocked(); break;
+        case 'p': dump_saved_log(previous_slot()); donut_note_loop_blocked(); break;
         case 'x':
-            donut_flash_erase_sector(LOG_HEADER_OFFSET);
-            printf("LOGGER saved run erased\n");
+            for (int s = 0; s < LOG_SLOTS; s++) {
+                donut_flash_erase_sector(LOG_HEADER_OFFSET(s));
+            }
+            printf("LOGGER saved runs erased\n");
             break;
         case 's': print_status(); break;
         case '1':
@@ -423,7 +659,7 @@ static void handle_serial_command(void) {
         #endif
         case 'h':
         case '?':
-            printf("LOGGER commands: d = dump saved run as CSV, x = erase it, s = status\n");
+            printf("LOGGER commands: d = dump the last saved run as CSV, p = the run before it, x = erase both, s = status\n");
             printf("MOTOR commands: 1 / 2 = beep motor 1 / 2 (no rotation, bot not live)\n");
             #ifdef DONUT_3LB_CONFIG
                 printf("ACCEL command: z = measure accelerometer offsets (board flat and still, 5 s)\n");
@@ -431,6 +667,102 @@ static void handle_serial_command(void) {
             break;
         default: break;
     }
+}
+
+// ---------- run summary ----------
+
+static void summary_start_interval(void) {
+    memset(&summary_acc, 0, sizeof(summary_acc));
+    summary_acc.rpm_min = UINT16_MAX;
+    summary_acc.ceiling_pct = 255; // none yet
+    summary_acc.slip_pct = INT8_MIN;
+    summary_acc.i1_a = 255;
+    summary_acc.i2_a = 255;
+    summary_acc.esc_temp_c = 255;
+    summary_acc.lq_min = 255;
+    summary_acc_empty = true;
+}
+
+static uint16_t to_u16(double x) {
+    return x <= 0 ? 0 : (x >= UINT16_MAX ? UINT16_MAX : (uint16_t)(x + 0.5));
+}
+
+// highest of the interval, 255 = none (values are capped at 254)
+static void keep_max_u8(uint8_t* field, int value) {
+    if (value < 0) {
+        return;
+    }
+    uint8_t v = value > 254 ? 254 : (uint8_t)value;
+    if (*field == 255 || v > *field) {
+        *field = v;
+    }
+}
+
+static int8_t stick_percent(Channel ch) {
+    double p = receiver_get_percent_for_channel(ch) * 200.0 - 100.0;
+    return (int8_t)(p < -100 ? -100 : (p > 100 ? 100 : p));
+}
+
+// at the 100 Hz status rate while recording
+static void summary_sample(bot_state_t* bot_state) {
+    log_summary_t* m = &summary_acc;
+    summary_acc_empty = false;
+
+    uint16_t rpm = to_u16(bot_state->rpm);
+    if (rpm > m->rpm_max) m->rpm_max = rpm;
+    if (rpm < m->rpm_min) m->rpm_min = rpm;
+    m->drive_rpm = to_u16(bot_state->drive_rpm);
+    m->rpm_source = bot_state->rpm_source;
+
+    motor_telemetry_t t;
+    if (motor_get_telemetry(1, &t) && t.erpm_age_us < 100000 && to_u16(t.rpm) > m->m1_rpm) m->m1_rpm = to_u16(t.rpm);
+    if (motor_get_telemetry(2, &t) && t.erpm_age_us < 100000 && to_u16(t.rpm) > m->m2_rpm) m->m2_rpm = to_u16(t.rpm);
+
+    uint16_t cv = to_u16(battery_voltage_raw() * 100.0);
+    if (cv > 0 && (m->batt_cv == 0 || cv < m->batt_cv)) m->batt_cv = cv;
+    keep_max_u8(&m->i1_a, battery_esc_current_a(1));
+    keep_max_u8(&m->i2_a, battery_esc_current_a(2));
+    keep_max_u8(&m->esc_temp_c, battery_esc_temperature_c());
+
+    uint8_t throttle = (uint8_t)(receiver_get_percent_for_channel(LEFT_JOYSTICK_Y) * 100.0 + 0.5);
+    if (throttle > m->throttle_pct) m->throttle_pct = throttle;
+
+    double cap = traction_ceiling() * 100.0 + 0.5;
+    uint8_t cap_pct = cap <= 0 ? 0 : (cap >= 100 ? 100 : (uint8_t)cap);
+    if (m->ceiling_pct == 255 || cap_pct < m->ceiling_pct) m->ceiling_pct = cap_pct;
+    double slip;
+    if (traction_slip(&slip)) {
+        double sp = slip * 100.0;
+        int8_t slip_pct = (int8_t)(sp < -127 ? -127 : (sp > 127 ? 127 : sp));
+        if (slip_pct > m->slip_pct) m->slip_pct = slip_pct;
+    }
+    if (traction_state() > m->tc_state) m->tc_state = traction_state();
+
+    m->hd_state = rssi_heading_state();
+    m->drive_state = drive_state();
+    int8_t sx = stick_percent(RIGHT_JOYSTICK_X), sy = stick_percent(RIGHT_JOYSTICK_Y);
+    if (abs(sx) > abs(m->stick_x)) m->stick_x = sx;
+    if (abs(sy) > abs(m->stick_y)) m->stick_y = sy;
+    m->flags = (uint8_t)((donut_motors_selected() & 3) | (donut_is_tank_button_held() ? 4 : 0));
+}
+
+static void summary_emit(uint64_t now) {
+    if (summary_acc_empty) {
+        return;
+    }
+    log_summary_t* m = &summary_acc;
+    m->t_ms = (uint32_t)((now - run_start_us) / 1000);
+    if (m->rpm_min == UINT16_MAX) m->rpm_min = 0;
+    if (m->ceiling_pct == 255) m->ceiling_pct = 100;
+    if (summary_count == LOG_MAX_SUMMARIES) {
+        summary_dropped++; // overwrite the oldest, like the records
+    } else {
+        summary_count++;
+    }
+    ram_summary[summary_head] = *m;
+    summary_head = (summary_head + 1) % LOG_MAX_SUMMARIES;
+    have_unsaved = true;
+    summary_start_interval();
 }
 
 void logger_update(bot_state_t* bot_state, bool live, bool killed) {
@@ -485,6 +817,13 @@ void logger_update(bot_state_t* bot_state, bool live, bool killed) {
                 event_count = 0;
                 events_dropped = 0;
                 run_start_us = now;
+                summary_head = 0;
+                summary_count = 0;
+                summary_dropped = 0;
+                summary_start_interval();
+                last_summary_us = now;
+                rssi_pending = false;
+                logged_lq = -1;
                 last_status_us = 0;
                 last_rssi_rpm_us = 0;
                 last_profile_us = now;
@@ -527,6 +866,12 @@ void logger_update(bot_state_t* bot_state, bool live, bool killed) {
             float corr = fminf(fmaxf(bot_state->rpm_correction, 0.0f), 2.55f);
             uint16_t corrected = bot_state->accel_rpm_corrected > UINT16_MAX ? UINT16_MAX : (uint16_t)bot_state->accel_rpm_corrected;
             push_record(now, 'C', (uint8_t)(corr * 100.0f + 0.5f), corrected);
+
+            summary_sample(bot_state);
+            if (now - last_summary_us >= LOGGER_SUMMARY_INTERVAL_US) {
+                last_summary_us = now;
+                summary_emit(now);
+            }
         }
         if (now - last_rssi_rpm_us >= LOGGER_RSSI_RPM_INTERVAL_US) {
             last_rssi_rpm_us = now;
@@ -548,6 +893,12 @@ void logger_update(bot_state_t* bot_state, bool live, bool killed) {
         return;
     }
 
+    if (recording) {
+        // the run stopped (it may go on if the bot goes live again before the save): keep the
+        // waiting link stats sample and the part-filled summary interval
+        flush_rssi_pending();
+        summary_emit(now);
+    }
     recording = false;
 
     // save only on a deliberate kill, never on a link failsafe: the save stalls the main loop

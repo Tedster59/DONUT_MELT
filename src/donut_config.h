@@ -224,7 +224,7 @@ void donut_note_loop_blocked(void);
 
 // Caps the melty base throttle during spin-up so the wheels don't burn out (donut_traction.h).
 // While it can act, the left stick goes straight to the throttle (no THROTTLE_PC_P ramp).
-// The transmitter's SWITCH_F middle page shows the state as the drive mode decimal (x.0 off,
+// The transmitter's telemetry page (TELEMETRY_MOTOR2) shows the state as the drive mode decimal (x.0 off,
 // x.1 uncalibrated, x.2 no ESC telemetry, x.3 watching, x.4 limiting).
 #define TRACTION_CONTROL
 #define TC_ENABLED_AT_BOOT true
@@ -250,10 +250,10 @@ void donut_note_loop_blocked(void);
 #if defined(BOT) && BOT == BOT_1LB
     // 1lb bot: geometry only, not yet checked against a log. 45 mm wheels, 15 mm wide, inner faces
     // 70.5 mm apart = 85.5 mm between tread centres = 42.75 mm contact radius / 22.5 mm wheel radius
-    // = 1.90. Its motors face inwards, so the wheels may ride on their inner edge instead of the
-    // outer one like the beetle's (35 mm = 1.57) or still the outer (50 mm = 2.23).
+    // = 1.90 (inner edge 35 mm = 1.57, outer 50 mm = 2.23). Board 3 learnt 2.030 in its 2026-12-12 match
+    // (contact ~45.7 mm, a little outside the tread centre), so that's the start.
     #define TC_WHEEL_DIAMETER_MM 45.0
-    #define TC_MOTOR_RPM_PER_BOT_RPM (1.90 * 45.0 / TC_WHEEL_DIAMETER_MM)
+    #define TC_MOTOR_RPM_PER_BOT_RPM (2.03 * 45.0 / TC_WHEEL_DIAMETER_MM)
     #define TC_RATIO_MIN 1.50
     #define TC_RATIO_MAX 2.35
 #else
@@ -295,7 +295,7 @@ void donut_note_loop_blocked(void);
                                     // but went out of control (spinup_two/three.csv). Sweeping for the trade-off.
                                     // (Those were measured with the 2.50 ratio on worn wheels.)
 // The S1 slider (CH12) sets the slip target live instead of TC_TARGET_SLIP: slider bottom =
-// TC_SLIP_KNOB_MIN, top = TC_SLIP_KNOB_MAX. Shown on the switch C middle page in the Curr field
+// TC_SLIP_KNOB_MIN, top = TC_SLIP_KNOB_MAX. Shown on the telemetry page (TELEMETRY_MOTOR2) in the Curr field
 // (30.0 = 30%, replacing the killswitch flag there) and logged ('S' records, tc_target column).
 // Comment out to use the fixed TC_TARGET_SLIP.
 #define TC_SLIP_KNOB
@@ -310,6 +310,15 @@ void donut_note_loop_blocked(void);
                                     // 10 ms wheel chatter through, which the cap can't follow anyway
 #define TC_ACCEL_INTERVAL_US 2000   // traction control accelerometer rate (takes the latest 1 kHz background sample)
 #define TC_MAX_ERPM_AGE_US 5000     // ESC eRPM older than this = no telemetry, stop limiting
+// ESC start-up glitch: starting a motor from (nearly) stopped, the ESCs report nonsense eRPM for
+// 10-20 ms (board1_grudge_match_tail.csv: 133 -> 10036 rpm and 293 -> 5972 on both motors at the same
+// instant, bot standing still at 0 A; bench_wheels_up.csv 0 -> 65535). Traction control read that as
+// 155% slip and dropped its cap to TC_MIN_CEILING. So while a motor reads below FROM_RPM, a reading
+// more than JUMP_RPM above it only counts once readings have stayed that high for CONFIRM_US.
+// Only near standstill: at speed, translation swings each motor +-1500 rpm per rotation for real.
+#define TC_START_GLITCH_FROM_RPM 1000.0
+#define TC_START_GLITCH_JUMP_RPM 1500.0
+#define TC_START_GLITCH_CONFIRM_US 40000
 #define TC_CUT_GAIN 20.0            // cap drop per second per unit of slip over target
 #define TC_KP 0.5                   // extra immediate cap drop per unit of slip over target
 #define TC_RECOVER_PER_S 1.5        // cap rise per second while under target slip
@@ -324,14 +333,19 @@ void donut_note_loop_blocked(void);
 
 // Records RSSI samples + RPM estimates in RAM while the bot is live, saves the run to flash once
 // the killswitch has been on for LOGGER_SAVE_DELAY_MS (LED goes solid while saving, a few seconds),
-// and dumps it over USB serial later: d = dump CSV, x = erase, s = status, h = help.
-// Saving only happens on the killswitch, so kill the bot and wait for the save before cutting power.
+// and dumps it over USB serial later: d = dump the last run, p = the run before it, x = erase both,
+// s = status, h = help. Saving only happens on the killswitch, so kill the bot and wait for the save
+// before cutting power. The last two runs are kept (two flash slots, saved alternately), so a short
+// re-arm after a match doesn't wipe the match (board1_grudge.csv did).
 #define USE_FLASH_LOGGER
 
-#define LOGGER_BUF_BYTES (384 * 1024)      // RAM ring buffer, 8 bytes/record: ~37 s at 1kHz link stats + 100Hz A/D/C,
-                                           // ~28 s while traction control logs (melty with throttle)
-#define LOGGER_FLASH_OFFSET (1024 * 1024)  // log region starts 1MB into flash (firmware is ~120KB);
-                                           // fits any flash chip >= 2MB
+#define LOGGER_BUF_BYTES (384 * 1024)      // RAM ring buffer, 8 bytes/record: the last ~37 s of a run in melty
+                                           // with traction control (link stats packed two per record)
+#define LOGGER_SUMMARY_BYTES (72 * 1024)   // second RAM ring: one 32-byte summary every LOGGER_SUMMARY_INTERVAL_US
+                                           // (rpm, throttle, motors, currents, link, TC), the last ~230 s of a run
+#define LOGGER_SUMMARY_INTERVAL_US 100000  // 10 Hz
+#define LOGGER_FLASH_OFFSET (1024 * 1024)  // log region starts 1MB into flash (firmware is ~150KB); two slots of
+                                           // ~460KB end below 2MB, so it fits any flash chip >= 2MB
 #define LOGGER_SAVE_DELAY_MS 2000          // killswitch must be on this long before saving
 #define LOGGER_STATUS_INTERVAL_US 10000    // throttle + accel RPM record rate (100 Hz)
 #define LOGGER_PROFILE_INTERVAL_US 100000   // 'Q' loop profile records (LOOP_PROFILE): each part's worst pass per 100 ms
@@ -413,6 +427,13 @@ void donut_note_loop_blocked(void);
 #define TELEMETRY_MOTOR1 0
 #define TELEMETRY_MOTOR2 1
 #define TELEMETRY_MAIN 2
+// The page sent to the transmitter. Switch C (CH8) picked it, but now selects the motors
+// (MOTOR_SELECT_CHANNEL). TELEMETRY_MOTOR2 = the old middle page: Volt = drive mode . traction control
+// state, Curr = slip target, Capa = max rpm, Fuel = motors selected (3 both, 1 or 2 = only that one).
+// Define TELEMETRY_PAGE_CHANNEL (a 3-position switch) to switch pages again: high = MOTOR1 (RSSI
+// page), middle = MOTOR2, low = MAIN.
+#define TELEMETRY_PAGE TELEMETRY_MOTOR2
+// #define TELEMETRY_PAGE_CHANNEL CHANNEL_11
 
 //----------END TELEMETRY SETTINGS----------
 

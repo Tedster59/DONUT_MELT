@@ -23,8 +23,8 @@
 // THROTTLE_PC_P ramp is used, like before traction control existed.
 //
 // It's on from boot (TC_ENABLED_AT_BOOT); TC_TOGGLE_CHANNEL, if defined, is a momentary button
-// that toggles it for back-to-back comparisons. The state shows on the transmitter's SWITCH_F
-// middle page as the decimal of the drive mode (1.3 = melty, TC state 3).
+// that toggles it for back-to-back comparisons. The state shows on the transmitter's telemetry
+// page (TELEMETRY_MOTOR2) as the decimal of the drive mode (1.3 = melty, TC state 3).
 
 // TC_STATE_* (logged and shown on the transmitter)
 #define TC_STATE_OFF 0            // switched off with TC_TOGGLE_CHANNEL (or TRACTION_CONTROL not defined)
@@ -57,6 +57,11 @@ double traction_ratio(void);
 bool traction_ratio_learnt(void);
 
 uint8_t traction_state(void);
+
+// throttle cap in use (1 = not capping), and the last slip measurement (false = none: no ESC
+// telemetry or no ratio). For the run log's summary.
+double traction_ceiling(void);
+bool traction_slip(double* slip);
 
 // slip target in use: the S1 slider with TC_SLIP_KNOB, otherwise TC_TARGET_SLIP
 double traction_target_slip(void);

@@ -30,12 +30,22 @@ static double applied_throttle = 0;   // what traction_limit_throttle returned l
 
 #ifdef TC_RATIO_LEARN
 #define RATIO_MAGIC 0x52435254u // "TRCR"
-#define RATIO_VERSION 1
+// 2: records the bot. A board moved to the other bot (board 2, 3lb -> 1lb at the 2026-12-12
+// competition) kept the other bot's ratio whenever it fell inside both bots' bounds (2.30-2.35).
+// Version 1 records don't say which bot they're from, so they're ignored: the ratio starts from
+// TC_MOTOR_RPM_PER_BOT_RPM and is learnt again (~10 s of steady spinning).
+#define RATIO_VERSION 2
+#ifdef BOT
+    #define RATIO_BOT BOT
+#else
+    #define RATIO_BOT 0
+#endif
 
 // stored in the first page of the TC_RATIO_FLASH_OFFSET sector
 typedef struct {
     uint32_t magic;
     uint32_t version;
+    uint32_t bot;      // BOT it was learnt on
     float ratio;
     uint32_t checksum; // FNV-1a over everything above
 } ratio_record_t;
@@ -84,7 +94,7 @@ static uint32_t ratio_checksum(const ratio_record_t* r) {
 }
 
 static void persist_ratio(void) {
-    ratio_record_t rec = { .magic = RATIO_MAGIC, .version = RATIO_VERSION, .ratio = (float)ratio };
+    ratio_record_t rec = { .magic = RATIO_MAGIC, .version = RATIO_VERSION, .bot = RATIO_BOT, .ratio = (float)ratio };
     rec.checksum = ratio_checksum(&rec);
     uint8_t page[FLASH_PAGE_SIZE];
     memset(page, 0xFF, sizeof(page));
@@ -129,6 +139,29 @@ static bool telemetry_fresh(motor_telemetry_t* m1, motor_telemetry_t* m2) {
         m1->erpm_age_us <= TC_MAX_ERPM_AGE_US && m2->erpm_age_us <= TC_MAX_ERPM_AGE_US;
 }
 
+// ESC start-up glitch filter (TC_START_GLITCH_*), one per motor: the rpm traction control believes
+typedef struct {
+    bool have;
+    double rpm;             // last reading that counted
+    uint64_t high_since_us; // when readings started jumping above it (0 = they aren't)
+} rpm_gate_t;
+static rpm_gate_t rpm_gates[2];
+
+static double gate_rpm(rpm_gate_t* g, double reading, uint64_t now) {
+    if (g->have && g->rpm < TC_START_GLITCH_FROM_RPM && reading > g->rpm + TC_START_GLITCH_JUMP_RPM) {
+        if (g->high_since_us == 0) {
+            g->high_since_us = now;
+        }
+        if (now - g->high_since_us < TC_START_GLITCH_CONFIRM_US) {
+            return g->rpm; // not believed yet
+        }
+    }
+    g->have = true;
+    g->high_since_us = 0;
+    g->rpm = reading;
+    return reading;
+}
+
 // state when not limiting: what traction control would do if the throttle were applied now
 static uint8_t idle_state(bool telemetry_ok) {
     if (!enabled || donut_motors_selected() != MOTORS_BOTH) {
@@ -161,9 +194,13 @@ void traction_init(void) {
         } else if (TC_MOTOR_RPM_PER_BOT_RPM > 0) { // 0 = log only: nothing to learn or load
             const ratio_record_t* r = (const ratio_record_t*)donut_flash_read_ptr(TC_RATIO_FLASH_OFFSET);
             if (r->magic == RATIO_MAGIC && r->version == RATIO_VERSION && r->checksum == ratio_checksum(r) &&
-                isfinite(r->ratio) && r->ratio >= TC_RATIO_MIN && r->ratio <= TC_RATIO_MAX) {
+                r->bot == RATIO_BOT && isfinite(r->ratio) && r->ratio >= TC_RATIO_MIN && r->ratio <= TC_RATIO_MAX) {
                 ratio = r->ratio;
                 ratio_from_flash = true;
+            } else if (r->magic == RATIO_MAGIC) {
+                printf("TRACTION saved ratio ignored (version %lu, bot %lu, %.3f): learning again\n",
+                    (unsigned long)r->version, (unsigned long)(r->version >= 2 ? r->bot : 0),
+                    r->version >= 2 ? r->ratio : 0.0f);
             }
         }
         saved_ratio = ratio;
@@ -189,6 +226,15 @@ bool traction_controls_throttle(void) {
 
 uint8_t traction_state(void) {
     return state;
+}
+
+double traction_ceiling(void) {
+    return ceiling;
+}
+
+bool traction_slip(double* out) {
+    *out = slip;
+    return slip_valid;
 }
 
 double traction_target_slip(void) {
@@ -268,7 +314,8 @@ double traction_limit_throttle(double throttle) {
     motor_telemetry_t m1, m2;
     bool telemetry_ok = telemetry_fresh(&m1, &m2);
     if (telemetry_ok) {
-        double motor_rpm = fmax(m1.rpm, m2.rpm); // the faster wheel is the one slipping
+        // the faster wheel is the one slipping (the log's 'M' records keep the raw readings)
+        double motor_rpm = fmax(gate_rpm(&rpm_gates[0], m1.rpm, now), gate_rpm(&rpm_gates[1], m2.rpm, now));
         wheel_motor_rpm = fresh_start ? motor_rpm : low_pass(wheel_motor_rpm, motor_rpm, dt_us);
     }
     if (fresh_start) {
@@ -424,6 +471,8 @@ void traction_update(bot_state_t* bot_state, bool killed) { (void)bot_state; (vo
 double traction_ratio(void) { return 0; }
 bool traction_ratio_learnt(void) { return false; }
 uint8_t traction_state(void) { return TC_STATE_OFF; }
+double traction_ceiling(void) { return 1.0; }
+bool traction_slip(double* out) { *out = 0; return false; }
 double traction_target_slip(void) { return 0; }
 
 #endif

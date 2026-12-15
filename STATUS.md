@@ -1,4 +1,4 @@
-# DONUT_MELT status — 2026-12-12
+# DONUT_MELT status — 2026-12-14
 
 Snapshot of where the 3lb (and now 1lb) work stands, for picking it up in a later session. Most recent first
 within each section. Details live in the commit messages and the comments next to each setting.
@@ -8,7 +8,7 @@ within each section. Details live in the commit messages and the comments next t
 | Branch | Head | State |
 |---|---|---|
 | `traction-control` | `08f36d5` | **7 commits not pushed** |
-| `dual-core` | rssi-heading + loop profiling | new 2026-12-09: moving the melty LED/motor timing onto core 1 (see Dual core) |
+| `dual-core` | `3c7d50b` + local fixes (see below) | the working branch: rssi-heading + core 1 melty timing, background accel reads, ratio learning, competition fixes; pushed to `3c7d50b` |
 | `rssi-heading` | traction-control + 19 commits | origin up to `5b11ab0`; `ab4a261`, `44fb7dd` not pushed |
 | `sinusoidal-translation` | `9f5c88e` | base the traction-control branch came from |
 | `main` | `fe30795` | upstream |
@@ -46,9 +46,11 @@ within each section. Details live in the commit messages and the comments next t
   RSSI page Volt 3.0 = locked, `tools/rssi_heading_replay.py`
 - `343032a` `rssi_rpm_current()`: the lag-corrected RSSI rpm, shared with the tracker
 
-Only uncommitted change: `ESC_TELEMETRY_DIAGNOSTICS` turned on in `donut_config.h` (bench setting).
-Board 1 is flashed with the heading belief tracker and the tank throttle ramp, board 2 with those, the 1lb
-settings and the jumps-only-after-a-hit rule (board 1 doesn't have that yet), board 3 at `ccb4335` (CH9 tank button) (2026-12-12, see Boards).
+`ESC_TELEMETRY_DIAGNOSTICS` is off in the repo now (the desktop's local bench setting was dropped to pull).
+Board 1 is flashed with the heading belief tracker and the tank throttle ramp; board 2 with those, the 1lb
+settings, the jumps-only-after-a-hit rule and motor select on CH11 (`3c7d50b`); board 3 at `ccb4335` (CH9 tank
+button) (2026-12-12, see Boards). **None has the 2026-12-13 changes** (motor select on CH8 / switch C, fixed
+telemetry page, ratio saved per bot): reflash before the next run, or switch C will act differently from the radio's page switch.
 
 ## Dual core (dual-core branch)
 
@@ -168,10 +170,35 @@ armed; it recovered by itself. Suspects: receiver TX joint (reflowed before), it
   held the throttle near its 5% minimum. The S1 slider was at the bottom (5% slip target, the strictest).
   - The LED's fast blink then was most likely the heading light, not a restart: the accelerometers read ~330 rpm
     at rest, so in melty with throttle up it flashes ~5.5 times a second. The 3lb's "resets" below may be the same.
-  - Added: motor select on CH11 (`MOTOR_SELECT_CHANNEL`), 3-position switch C on the transmitter: middle = both,
-    up = motor 1 only, down = motor 2 only; traction control is off while only one is selected. Checked on the PC,
-    not on a bot. It can't help much if the dead wheel is jammed: it drags as hard as the other one pushes.
+  - Added: motor select (`MOTOR_SELECT_CHANNEL`), 3-position: middle = both, low (172) = motor 1 only, high (1811)
+    = motor 2 only; traction control is off while only one is selected. Checked on the PC, not on a bot. It can't
+    help much if the dead wheel is jammed: it drags as hard as the other one pushes. First on CH11 (`3c7d50b`);
+    **since 2026-12-13 on CH8 = switch C**, which used to pick the telemetry page. The telemetry is now fixed on
+    the old middle page (drive mode . TC state, slip target, max rpm) and its **Fuel field shows the selection: 3 =
+    both, 1 / 2 = only that motor**. Keep switch C in the middle; check wheels up which end is motor 1.
   - The heading fix wasn't tested: the bot never spun fast enough.
+
+- **3lb grudge match, board 1 (before `80b47e7`), 2026-12-14 (`board1_grudge_match_tail.csv`, 72.8-88.4 s of an
+  88 s+ run):** no reset, failsafe or brownout. You killed it at the end (save), re-armed for 14 s of tank and
+  killed again, and that save (`board1_grudge.csv`) overwrote the match. The save only erases the sectors it
+  needs, so the match's tail was read back from flash with `picotool save` and decoded offline. In it: ~1950 rpm
+  at 57% stick, TC watching (never limiting), ratio 2.70 -> 2.67, peak 24 A, low 22.5 V, ESC 61 C, LQ >= 93%. Stick
+  to 16% at 79.2 s (melty throttle is the stick squared: 2.6%) = coast to a stop by 84 s.
+  - **ESC start-up glitch:** at 84.0 and 85.35 s, with the bot still, both ESCs reported nonsense rpm at the same
+    instant (133 -> 10036, 293 -> 5972) for ~20 ms, just as the throttle rose past what starts the motors. TC read
+    155% slip and cut its cap to 5%. Same thing in `bench_wheels_up.csv` (0 -> 65535) and `spinup_one.csv`. Would
+    choke any launch from a stop (after a pin). Fixed below. Could be part of the "TC in a pin" open item.
+  - Loop: the heading tracker takes ~600 us per pass while spinning (core 0 worst pass ~1 ms, 12 deg at 2000 rpm).
+    Core 1 does the motor timing, so probably fine.
+- **Fixes from it (2026-12-14, not yet on a bot):**
+  - `TC_START_GLITCH_*`: while a motor reads under 1000 rpm, a reading over 1500 rpm higher only counts once
+    readings stay that high for 40 ms. On every local log it holds back only the start-up glitches, never data at
+    speed (translation swings each motor +-1500 rpm per rotation for real).
+  - Run log v5: **two flash slots** (the last two runs: `dump_log.py` = last, `--previous` = the one before);
+    **link stats packed two per record** (timing kept to 4 us; the detailed log goes from ~27 s to ~37 s with TC
+    on); a **10 Hz summary of the whole run** (last ~230 s: rpm max/min, motor rpm, stick, TC cap/slip/state,
+    currents, voltage, temperature, LQ, link frames, drive mode), saved to `<name>_summary.csv` and printed as a
+    table plus moments (hits, link trouble, TC cuts). RAM left: 24 KB. A full save now takes ~5.5 s.
 
 ## 3lb resets with CH9 (2026-12-12, board 1)
 
@@ -188,8 +215,8 @@ tank driving after it: 24.25 V, 7 A at most, no restart.
 | Board | Accel offsets | Flashed with |
 |---|---|---|
 | 1 (in the beetle, USB serial `29B1AC51E3DEE97B`, COM4, COM7 on the laptop) | measured with `z` | `dual-core` with the heading belief tracker and tank ramp (`BOARD_ID 1`, `BOT_3LB`), flashed 2026-12-12: 0 I2C errors, ratio at its 2.70 start, radio link not rechecked (transmitter off), not driven yet on this build |
-| 2 (**now in the 1lb bot**, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` with the heading belief tracker, jumps only after a hit, the tank ramp and the CH11 motor select (`BOARD_ID 2`, `BOT_1LB`), flashed 2026-12-12 after its third 1lb match: not spun yet on this build; right motor's bearing broken |
-| 3 (out of the 1lb bot, spare once its receiver is replaced, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `ccb4335` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, CH9 tank button, not driven yet. **Receiver faulty, do not run until it is replaced (2026-12-12):** a wiggle test on USB cut the link for ~5 s, then the signal fell from -27 to -80..-88 dBm and stayed there after a power cycle; board 2 in a similar spot reads -28, so it is not the transmitter (likely the ceramic antenna, its joint or the radio). Receiver replaced (the old one lost a part), custom 3.3 firmware over WiFi; after reflowing a bad TX joint: link_stats ~990 Hz, rc ~985 Hz, LQ 100% |
+| 2 (**now in the 1lb bot**, USB serial `D6C9CA0EC5D07601`, COM5, COM8 on the laptop) | re-measured with `z` 2026-12-06 (mean of 3 runs, ~0.05 g left at rest); ~50% noisier than 1 and 4 (≈1.9 g/axis at rest) | `dual-core` with the heading belief tracker, jumps only after a hit, the tank ramp and the motor select on CH11 (`3c7d50b`, `BOARD_ID 2`, `BOT_1LB`), flashed 2026-12-12 after its third 1lb match: not spun yet on this build; right motor's bearing broken |
+| 3 (out of the 1lb bot, spare once its receiver is replaced, USB serial `19F05438C9566083`, COM6) | measured with `z` 2026-12-04 after the repair; noise ~1.9 g/axis like board 2 | `dual-core` at `ccb4335` (`BOARD_ID 3`, `BOT_1LB`, heading, re-arm and default-curve changes), flashed 2026-12-12: 0 I2C errors, learnt ratio 2.030, CH9 tank button, not driven yet. **Receiver faulty, do not run until it is replaced (2026-12-12):** a wiggle test on USB cut the link for ~5 s, then the signal fell from -27 to -80..-88 dBm and stayed there after a power cycle; board 2 in a similar spot reads -28, so it is not the transmitter (likely the ceramic antenna, its joint or the radio) |
 | 4 | measured | `BOARD_ID 4` build from mid-session (no safety fixes yet) |
 
 `BOARD_ID` in `donut_3lb_config.h` selects the offsets and `BOT` the bot's own settings: **set both
@@ -205,7 +232,7 @@ Board 4 should be reflashed with current code before it goes in a bot.
 | Motors | facing outwards, Tekko32 (AM32 2.20) | facing inwards, 35 A HAKRC_K_F421 (AM32 2.20), all 14-magnet |
 | Battery | 6S, warn 21.0 V | 4S, warn 14.0 V |
 | LED offset | 0.45 | 0.25 (legacy 1lb value, not yet checked) |
-| Traction ratio | 2.70 start, learnt on the bot (2.30-2.95) | 1.90 start (geometry), learnt on the bot (1.50-2.35) |
+| Traction ratio | 2.70 start, learnt on the bot (2.30-2.95) | 2.03 start (board 3 learnt it in a match; geometry 1.90), learnt on the bot (1.50-2.35) |
 | ESC current | works (~0 A idle) | no sensor (reads ~77 A idle): ignored (`ESC_NO_CURRENT_SENSOR`). **Keep the AM32 current limit at 0**: a 50 A limit against the fake reading made the motors spin ~0.5 s then only twitch until a power cycle (the reseller says the same) |
 
 Directions: tank forward was backwards on the beetle (fixed in code: motor 1 reversed, motor 2
@@ -258,7 +285,12 @@ an arm during the save is ignored, boot reason logged correctly. Not yet driven 
 
 ## Traction control
 
-- **Ratio learnt on the bot (`TC_RATIO_LEARN`, 2026-12-11; flashed on boards 1, 2 and 3 2026-12-12, not yet spun)**: 10th
+- **Saved per bot (2026-12-13, record version 2):** a saved ratio is only loaded on the bot it was learnt on. Board 2
+  moved from the 3lb to the 1lb at the competition and its 3lb ratio was only rejected by the 1lb's bounds, which
+  overlap the 3lb's at 2.30-2.35. Version 1 records are ignored, so every board learns again after this flash
+  (~10 s of steady spinning). Board 3 had learnt **2.030** in its 1lb match (contact ~45.7 mm, ~3 mm outside the
+  tread centre: not the inner edge we guessed); that is now the 1lb's starting value (was 1.90).
+- **Ratio learnt on the bot (`TC_RATIO_LEARN`, 2026-12-11; flashed on boards 1, 2 and 3 2026-12-12; board 3 spun a match on it)**: 10th
   percentile of motor rpm / accel rpm over ~1 s windows of steady spinning (>= 800 rpm, slope
   < 250 rpm/s, applied throttle >= 15%); each window moves the ratio 30% of the way, at most +1% /
   -3% (slow up: pushing a wall looks like a higher ratio). Bounds 2.30-2.95 (3lb), 1.50-2.35 (1lb:
@@ -358,8 +390,19 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
 
 ## Open items
 
-- 1lb bot: gentle spins, then check the traction ratio (1.90) and sag from the log; trim the heading
-  LED (offset 0.25 is a guess).
+- Reflash all boards with the 2026-12-14 build (motor select on switch C, fixed telemetry page, per-bot ratio,
+  ESC start-up glitch filter, run log v5).
+- Check run log v5 on the bench: arm/kill twice, `s` shows both slots, `dump_log.py` and `--previous` both dump,
+  `_summary.csv` written. The old single log on each board stays readable as the "previous" run until overwritten.
+- Hardware from the competition: board 3's receiver (faulty, do not run); 3lb motor 1 (hammersaw) and the seized
+  bearing; 1lb right motor's bearing; the battery connector / board power wires (1lb boot logged as a BROWNOUT).
+- Board 3: clear its saved curve point (4151 rpm, 1.0000) so the 0.985 default applies: killed, hold CH10 3 s.
+- Wheels up: CH9 tank button (coast until slow, then tank), the tank ramp, motor select both ways (which is motor 1).
+- Spin the new heading tracker (belief + jumps only after a hit) on both bots; watch for a heading that sits wrong
+  in a smooth stretch (it relearns the pattern where it stays, so only a hit or 1.5 s of disagreement moves it).
+- Traction control in a pin caps the throttle to 5-15% (the bot can't turn, so every wheel speed reads as slip):
+  CH9 tank is the way out. Option: stop limiting when the bot stays under ~500 rpm with the stick high.
+- 1lb bot: trim the heading LED (offset 0.25 is a guess); sag from a log.
 - Radio: discover VSpd, rename Batt, add the 3.50 V/cell alarm.
 - Beetle: a spin-up log to see peak current and voltage sag.
 - Floor run on the lock-drop fix; KP if flutter matters; then latency calibration.
@@ -381,9 +424,11 @@ after the offset change the heading needs a re-trim (left stick X, save with CH1
   arm 14_2_Rel1). Flash: `picotool load -f -x build/donut_melt.uf2` (picotool 2.2.0-a4) reboots a
   running board; booting sends only zero throttle, so it's safe with ESCs powered (wheels up).
 - Logs: kill, wait for the LED to go solid and back to fast blink, then `python tools/dump_log.py COM4 -o <name>.csv`.
-  Saving only happens on the killswitch; arming and killing again overwrites the saved run.
-  The 384 KB buffer holds ~28 s while traction control logs.
-- Transmitter (user's TX12 MkII): switch C = telemetry page (CH8, code `SWITCH_F`), F = spin direction
+  Saving only happens on the killswitch. The bot keeps the last two saved runs (v5): after a re-arm, the match is
+  `--previous`. The 384 KB buffer holds the last ~37 s while traction control logs; `<name>_summary.csv` covers ~230 s.
+- A run overwritten by a shorter one: its tail is still in flash past the new run's records. `picotool reboot -u
+  -f`, `picotool save -r <start> <end> out.bin` over the slot, `picotool reboot`, then decode the 8-byte records.
+- Transmitter (user's TX12 MkII): switch C = motor select (CH8, code `SWITCH_F`), F = spin direction
   (CH6, `SWITCH_B`), B = tank/melty (CH7, `SWITCH_C`), CH5 killswitch, CH9 button held = tank mode
   without caps (traction control no longer has a toggle), CH10 button saves an RPM curve point, S1 slider =
   CH12 slip target. Switch F up = clockwise, down = anticlockwise (normal).

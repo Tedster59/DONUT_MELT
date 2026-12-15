@@ -149,10 +149,12 @@
 
 // Motor select, for fighting on with one dead motor: a 3-position switch on this channel. Middle (or
 // unassigned) = both motors, low (172) = motor 1 only, high (1811) = motor 2 only, in melty and tank.
+// CH8 = the transmitter's switch C, which used to pick the telemetry page (now fixed on one page,
+// TELEMETRY_PAGE; its Fuel field shows the selection). Keep switch C in the middle for both motors.
 // The other motor gets zero throttle, and traction control is off: with one wheel pushing and the
 // other one dragging it took the bot not turning for wheelspin and held the throttle at
 // TC_MIN_CEILING (board2_1lb_match3.csv). The stick ramp (THROTTLE_PC_P) limits the throttle instead.
-#define MOTOR_SELECT_CHANNEL CHANNEL_11
+#define MOTOR_SELECT_CHANNEL SWITCH_F
 #define MOTOR_SELECT_DEBOUNCE_MS 50
 
 // Battery warning (donut_battery.h): voltage from the ESCs' extended DShot telemetry.

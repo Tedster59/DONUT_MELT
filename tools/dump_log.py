@@ -5,6 +5,10 @@ Usage (run from the repo root; the port is found automatically if omitted):
     python tools/dump_log.py COM3 -o run1.csv
     python tools/dump_log.py --plot               # also plots RSSI, RPM and traction control (needs matplotlib)
     python tools/dump_log.py --plot-only run1.csv # plot an existing file
+    python tools/dump_log.py --previous -o run0.csv  # the run before the last one (the bot keeps two)
+
+Firmware v5+ also saves a 10 Hz summary of the whole run (the detailed log only holds the last ~37 s);
+it goes to <name>_summary.csv next to the CSV, and the summary of it is printed with the rest.
 
 The bot must be powered with the killswitch on (not live) so it answers serial commands.
 Requires pyserial: python -m pip install pyserial
@@ -13,6 +17,7 @@ import argparse
 import bisect
 import csv
 import datetime
+import pathlib
 import sys
 import time
 
@@ -42,12 +47,19 @@ def serial_lines(ser):
         yield from lines
 
 
-def download(port, out_path, timeout_s=60):
+def summary_path(csv_path):
+    p = pathlib.Path(csv_path)
+    return p.with_name(p.stem + "_summary" + p.suffix)
+
+
+def download(port, out_path, timeout_s=60, previous=False):
     import serial  # pyserial
 
     with serial.Serial(port, 115200, timeout=1) as ser:
         ser.reset_input_buffer()
-        ser.write(b"d")
+        ser.write(b"p" if previous else b"d")
+        n_summaries = 0
+        summary = []
         lines = []
         widths = set()  # allowed column counts, from the header line
         garbled = 0     # lines with bytes lost in the USB transfer
@@ -64,6 +76,9 @@ def download(port, out_path, timeout_s=60):
             if line.startswith("# DONUT_LOG"):
                 started = True
                 print(line)
+                for field in line.split():
+                    if field.startswith("summaries="):
+                        n_summaries = int(field.split("=")[1])
                 continue
             if not started:
                 continue  # skip LINK diagnostics or other output before the dump
@@ -95,9 +110,37 @@ def download(port, out_path, timeout_s=60):
         else:
             sys.exit("Timed out waiting for the dump (is the killswitch on?).")
 
+        # the run summary comes after "# END" (v5+)
+        if n_summaries:
+            ncols = 0
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                raw = next(incoming)
+                if not raw:
+                    continue
+                line = raw.decode(errors="replace").strip()
+                deadline = time.time() + 5
+                if line == "# SUMMARY END":
+                    break
+                if line.startswith("# SUMMARY"):
+                    print(line)
+                elif line.startswith("t_s,"):
+                    ncols = len(line.split(","))
+                    summary.append(line)
+                elif ncols and len(line.split(",")) == ncols and "\r" not in line and line.split(",")[0].replace(".", "").isdigit():
+                    summary.append(line)
+                elif line:
+                    garbled += 1
+            else:
+                print("  the summary didn't finish arriving; keeping what came")
+
     with open(out_path, "w", newline="") as f:
         f.write("\n".join(lines) + "\n")
     print(f"Wrote {len(lines) - 1} records to {out_path}")
+    if summary:
+        with open(summary_path(out_path), "w", newline="") as f:
+            f.write("\n".join(summary) + "\n")
+        print(f"Wrote {len(summary) - 1} summary rows to {summary_path(out_path)}")
     if garbled:
         print(f"  skipped {garbled} line(s) damaged in the USB transfer")
 
@@ -337,6 +380,65 @@ def describe_event(kind, row):
     return f"CH5 GLITCH filtered: read {which} for {row['fs_ms']} ms (CH5 {ch5}, rssi -{row['rssi']} dBm, lq {row['lq']}%)"
 
 
+SUMMARY_DRIVE = {0: "-", 1: "melty", 2: "tank", 3: "tank btn", 4: "tank btn"}
+
+
+def summarize_run(path, step_s=5.0):
+    """The whole-run summary (<name>_summary.csv, 10 Hz): one line per step_s, then the moments worth a
+    look (rpm dips, link trouble, traction control cutting hard)."""
+    sp = summary_path(path)
+    if not sp.exists():
+        return
+    with open(sp) as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        return
+    num = lambda r, k: float(r[k]) if r[k] not in ("", None) else None
+    t_end = num(rows[-1], "t_s")
+    print(f"Run summary ({len(rows)} rows, {num(rows[0], 't_s'):.1f}-{t_end:.1f} s; detailed log covers the end only):")
+    print("     t s   mode     rpm max/min   motor rpm    stick  cap  TC   A m1/m2   V min  temp  LQ min  frames")
+    i = 0
+    while i < len(rows):
+        t0 = num(rows[i], "t_s")
+        block = []
+        while i < len(rows) and num(rows[i], "t_s") < t0 + step_s:
+            block.append(rows[i])
+            i += 1
+        vals = lambda k: [v for v in (num(r, k) for r in block) if v is not None]
+        mx = lambda k, d=0: max(vals(k), default=d)
+        mn = lambda k, d=0: min(vals(k), default=d)
+        modes = sorted({SUMMARY_DRIVE.get(int(r["drive_state"]), r["drive_state"]) for r in block})
+        v = vals("batt_v")
+        temp = vals("esc_temp_c")
+        lq = vals("lq_min")
+        print(f"  {t0:6.1f}  {'/'.join(modes):8.8} {mx('rpm_max'):5.0f} / {mn('rpm_min'):5.0f}  "
+              f"{mx('m1_rpm'):5.0f}/{mx('m2_rpm'):5.0f}  {mx('throttle_pct'):3.0f}%  {mn('tc_ceiling', 1):.2f}  "
+              f"{TC_STATES.get(int(mx('tc_state')), '?')[:5]:5}  {mx('esc_i1_a'):3.0f}/{mx('esc_i2_a'):3.0f}  "
+              f"{(min(v) if v else 0):6.2f}  {(max(temp) if temp else 0):3.0f}C  {(min(lq) if lq else 0):5.0f}  "
+              f"{mn('link_frames'):4.0f}")
+    notes = []
+    for a, b in zip(rows, rows[1:]):
+        t = num(b, "t_s")
+        ra, rb = num(a, "rpm_max"), num(b, "rpm_min")
+        # with the stick up, so a coast-down doesn't count
+        if ra and ra > 800 and rb is not None and rb < ra * 0.85 and (num(b, "throttle_pct") or 0) >= 25:
+            notes.append(f"  {t:6.1f} s  rpm dip {ra:.0f} -> {rb:.0f} (hit?)")
+        if num(b, "link_frames") is not None and num(b, "link_frames") < 50 and b["drive_state"] != "0":
+            notes.append(f"  {t:6.1f} s  only {num(b, 'link_frames'):.0f} link stats frames in 100 ms (lq min {b['lq_min'] or '-'})")
+        if num(b, "tc_ceiling") is not None and num(b, "tc_ceiling") <= 0.2 and num(a, "tc_ceiling") > 0.2:
+            notes.append(f"  {t:6.1f} s  traction control cap down to {b['tc_ceiling']} (slip {b['tc_slip'] or '-'}, "
+                         f"motors {b['m1_rpm']}/{b['m2_rpm']} rpm, bot {b['rpm_min']}-{b['rpm_max']})")
+        if a["drive_state"] != b["drive_state"]:
+            notes.append(f"  {t:6.1f} s  drive: {SUMMARY_DRIVE.get(int(a['drive_state']), '?')} -> "
+                         f"{SUMMARY_DRIVE.get(int(b['drive_state']), '?')}")
+    if notes:
+        print("  moments:")
+        for n in notes[:60]:
+            print("  " + n)
+        if len(notes) > 60:
+            print(f"    ... {len(notes) - 60} more")
+
+
 def print_events(path):
     events = read_events(path)
     if not events:
@@ -523,10 +625,12 @@ def main():
     ap.add_argument("-o", "--out", help="output CSV path")
     ap.add_argument("--plot", action="store_true", help="plot after downloading")
     ap.add_argument("--plot-only", metavar="CSV", help="plot an existing CSV without downloading")
+    ap.add_argument("--previous", action="store_true", help="download the run before the last one")
     args = ap.parse_args()
 
     if args.plot_only:
         print_events(args.plot_only)
+        summarize_run(args.plot_only)
         suggest_calibration(read_traction(args.plot_only))
         summarize_profile(args.plot_only)
         plot(args.plot_only)
@@ -535,8 +639,9 @@ def main():
     print(f"Using {port}")
 
     out = args.out or datetime.datetime.now().strftime("donut_log_%Y%m%d_%H%M%S.csv")
-    download(port, out)
+    download(port, out, previous=args.previous)
     print_events(out)
+    summarize_run(out)
     suggest_calibration(read_traction(out))
     summarize_profile(out)
     if args.plot:
